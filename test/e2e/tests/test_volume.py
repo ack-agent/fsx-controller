@@ -269,15 +269,13 @@ def _declared_quotas_present(volume, quotas):
     )
 
 
-def _adopt_and_assert(fsx_client, validator, volume_id, volume_type, volume_name, check):
+def _adopt_and_assert(fsx_client, validator, volume_id, check):
     """Adopts the volume by ID into a minimal CR; deletion-policy retain
     leaves the volume for the original CR."""
     adopted_name = random_suffix_name("ack-fsx-vol-adopt", 32)
     replacements = REPLACEMENT_VALUES.copy()
     replacements["ADOPTED_VOLUME_CR_NAME"] = adopted_name
     replacements["VOLUME_ID"] = volume_id
-    replacements["VOLUME_TYPE"] = volume_type
-    replacements["VOLUME_NAME"] = volume_name
     resource_data = load_fsx_resource("volume_adoption", additional_replacements=replacements)
     adopted_ref = _ref(VOLUME_RESOURCE_PLURAL, adopted_name)
     k8s.create_custom_resource(adopted_ref, resource_data)
@@ -487,7 +485,7 @@ class TestOntapVolume:
             cfg = cr["spec"]["ontapConfiguration"]
             assert cfg["storageVirtualMachineID"] == svm_id
             assert cfg["sizeInBytes"] == ONTAP_UPDATED_SIZE
-        _adopt_and_assert(fsx_client, validator, volume_id, "ONTAP", new_name, check)
+        _adopt_and_assert(fsx_client, validator, volume_id, check)
         self._delete_and_assert(ref, validator, volume_id)
 
     def _assert_created(self, ref, validator, file_system_id, svm_id, volume_id, volume_name):
@@ -627,7 +625,7 @@ class TestOpenZFSVolume:
                 cfg = cr["spec"]["openZFSConfiguration"]
                 assert cfg["parentVolumeID"] == root_volume_id
                 assert cfg["storageCapacityQuotaGiB"] == OPENZFS_UPDATED_QUOTA_GIB
-            _adopt_and_assert(fsx_client, validator, volume_id, "OPENZFS", volume_name, check)
+            _adopt_and_assert(fsx_client, validator, volume_id, check)
             self._delete_with_children_and_assert(ref, child_ref, validator, volume_id, child_id)
         finally:
             # Normally the child CR is released with deletion-policy retain

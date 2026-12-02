@@ -40,16 +40,11 @@ type DeleteInputAnnotationParameters struct {
 func ParseDeletionAnnotations(annotations map[string]string) (*DeleteInputAnnotationParameters, error) {
 	params := &DeleteInputAnnotationParameters{}
 
-	if value, ok := annotations[svcapitypes.SkipFinalBackupAnnotation]; ok && value != "" {
-		skipFinalBackup, err := strconv.ParseBool(value)
-		if err != nil {
-			return nil, fmt.Errorf(
-				"invalid value %q for annotation %s: %v",
-				value, svcapitypes.SkipFinalBackupAnnotation, err,
-			)
-		}
-		params.SkipFinalBackup = &skipFinalBackup
+	skipFinalBackup, err := ParseBoolAnnotation(annotations, svcapitypes.SkipFinalBackupAnnotation)
+	if err != nil {
+		return nil, err
 	}
+	params.SkipFinalBackup = skipFinalBackup
 
 	if value, ok := annotations[svcapitypes.OpenZFSDeleteOptionsAnnotation]; ok && value != "" {
 		// Validated against the SDK enum rather than a hard-coded list, so a
@@ -68,6 +63,20 @@ func ParseDeletionAnnotations(annotations map[string]string) (*DeleteInputAnnota
 	}
 
 	return params, nil
+}
+
+// ParseBoolAnnotation returns nil when key is absent or empty, so the
+// service's own default stays in effect. An unparseable value is an error.
+func ParseBoolAnnotation(annotations map[string]string, key string) (*bool, error) {
+	value, ok := annotations[key]
+	if !ok || value == "" {
+		return nil, nil
+	}
+	b, err := strconv.ParseBool(value)
+	if err != nil {
+		return nil, fmt.Errorf("invalid value %q for annotation %s: %v", value, key, err)
+	}
+	return &b, nil
 }
 
 func containsOption(

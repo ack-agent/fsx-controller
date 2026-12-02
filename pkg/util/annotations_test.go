@@ -134,3 +134,30 @@ func fmtBool(b *bool) string {
 	}
 	return "false"
 }
+
+func TestParseBoolAnnotation(t *testing.T) {
+	const key = "example.com/flag"
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		want        *bool
+		wantErr     bool
+	}{
+		{name: "absent is nil", annotations: map[string]string{}},
+		{name: "empty is nil", annotations: map[string]string{key: ""}},
+		{name: "true", annotations: map[string]string{key: "true"}, want: aws.Bool(true)},
+		{name: "capitalised False", annotations: map[string]string{key: "False"}, want: aws.Bool(false)},
+		{name: "unparseable is an error", annotations: map[string]string{key: "yes"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseBoolAnnotation(tt.annotations, key)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

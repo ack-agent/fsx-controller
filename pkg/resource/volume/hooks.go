@@ -224,12 +224,12 @@ func parseDeleteVolumeAnnotations(
 	var err error
 	switch volumeType {
 	case svcsdktypes.VolumeTypeOntap:
-		if params.SkipFinalBackup, err = parseBoolAnnotation(
+		if params.SkipFinalBackup, err = util.ParseBoolAnnotation(
 			annotations, svcapitypes.SkipFinalBackupAnnotation,
 		); err != nil {
 			return nil, err
 		}
-		if params.BypassSnaplockEnterpriseRetention, err = parseBoolAnnotation(
+		if params.BypassSnaplockEnterpriseRetention, err = util.ParseBoolAnnotation(
 			annotations, svcapitypes.BypassSnaplockEnterpriseRetentionAnnotation,
 		); err != nil {
 			return nil, err
@@ -251,18 +251,6 @@ func parseDeleteVolumeAnnotations(
 		}
 	}
 	return params, nil
-}
-
-func parseBoolAnnotation(annotations map[string]string, key string) (*bool, error) {
-	value, ok := annotations[key]
-	if !ok || value == "" {
-		return nil, nil
-	}
-	b, err := strconv.ParseBool(value)
-	if err != nil {
-		return nil, fmt.Errorf("invalid value %q for annotation %s: %v", value, key, err)
-	}
-	return &b, nil
 }
 
 // setDeleteVolumeConfiguration fills in DeleteVolumeInput's per-type
@@ -339,9 +327,13 @@ func normalizeOpenZFSLists(a, b *resource) {
 	}
 }
 
+// nilKey stands for a nil pointer in the comparison keys below. The NUL
+// prefix keeps it from colliding with any real string value.
+const nilKey = "\x00nil"
+
 func strVal(s *string) string {
 	if s == nil {
-		return "\x00nil"
+		return nilKey
 	}
 	return *s
 }
@@ -355,7 +347,7 @@ func int64Val(i *int64) string {
 
 func clientConfigurationKey(c *svcapitypes.OpenZFSClientConfiguration) string {
 	if c == nil {
-		return "\x00nil"
+		return nilKey
 	}
 	parts := []string{strVal(c.Clients)}
 	for _, o := range c.Options {
@@ -387,7 +379,7 @@ func clientConfigurationsEquivalent(a, b []*svcapitypes.OpenZFSClientConfigurati
 
 func quotaKey(q *svcapitypes.OpenZFSUserOrGroupQuota) string {
 	if q == nil {
-		return "\x00nil"
+		return nilKey
 	}
 	return strVal(q.Type) + "\x01" + int64Val(q.ID) + "\x01" + int64Val(q.StorageCapacityQuotaGiB)
 }

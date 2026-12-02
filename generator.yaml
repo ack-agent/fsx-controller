@@ -739,10 +739,6 @@ resources:
       # reports VolumeNotFound.
       sdk_delete_post_request:
         template_path: hooks/volume/sdk_delete_post_request.go.tpl
-    # DescribeVolumes does not report tags despite the model, so the read hook
-    # uses ListTagsForResource.
-    tags:
-      ignore: false
     # ONTAP settles in CREATED, OpenZFS in AVAILABLE. FAILED is made Terminal
     # by the read hook; MISCONFIGURED is recoverable and stays retryable.
     synced:
