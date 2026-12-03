@@ -5,7 +5,6 @@ ignore:
       - FileCache
       - FileSystemFromBackup
       - Snapshot
-      - Volume
       - VolumeFromBackup
   field_paths:
       # AdministrativeAction.TargetFileSystemValues is itself a FileSystem, so
@@ -28,6 +27,16 @@ ignore:
       - DeleteFileSystemInput.LustreConfiguration
       - DeleteFileSystemInput.OpenZFSConfiguration
       - DeleteFileSystemInput.WindowsConfiguration
+      # Same for DeleteVolume (SkipFinalBackup, BypassSnaplockEnterpriseRetention,
+      # FinalBackupTags, OpenZFS Options): delete-time options read from
+      # annotations by setDeleteVolumeConfiguration.
+      - DeleteVolumeInput.OntapConfiguration
+      - DeleteVolumeInput.OpenZFSConfiguration
+      # Deprecated for SizeInBytes; Describe reports both, so it would leave a
+      # perpetual delta. Input shapes only: OntapVolumeConfiguration is part of
+      # Backup's released status.volume.
+      - CreateOntapVolumeConfiguration.SizeInMegabytes
+      - UpdateOntapVolumeConfiguration.SizeInMegabytes
       # Populated only for Amazon File Cache associations. This resource
       # manages FSx for Lustre associations only: CreateDataRepositoryAssociation
       # has no cache input, so these can never be set by this controller.
@@ -107,9 +116,11 @@ resources:
         references:
           resource: FileSystem
           path: Status.ID
-      # No reference yet: Volume is not an ACK resource in this controller.
       VolumeId:
         is_immutable: true
+        references:
+          resource: Volume
+          path: Status.ID
     print:
       add_age_column: true
       add_synced_column: true
@@ -669,6 +680,224 @@ resources:
           json_path: .spec.name
           type: string
           index: 20
+        - name: STATE
+          json_path: .status.lifecycle
+          type: string
+          index: 30
+  Volume:
+    # ClientRequestToken is an SDK idempotency token the middleware auto-fills.
+    ignore_idempotency_token: true
+    # Don't resend an unchanged Name (also avoids an extra UpdateVolume
+    # parameter on ONTAP config-only updates).
+    update_operation:
+      omit_unchanged_fields: true
+    # Drop the stuttering Volume prefix. DescribeVolumes' VolumeIds needs no
+    # rename: it matches the <Resource>Ids lookup.
+    renames:
+      operations:
+        CreateVolume:
+          input_fields:
+            VolumeType: Type
+          output_fields:
+            VolumeId: ID
+            VolumeType: Type
+        DescribeVolumes:
+          output_fields:
+            VolumeId: ID
+            VolumeType: Type
+        UpdateVolume:
+          input_fields:
+            VolumeId: ID
+          output_fields:
+            VolumeId: ID
+            VolumeType: Type
+        DeleteVolume:
+          input_fields:
+            VolumeId: ID
+    hooks:
+      # Syncs tags (UpdateVolume has no Tags member) and skips the update on
+      # tags-only changes. Runs after the updateable guard.
+      sdk_update_post_build_request:
+        template_path: hooks/volume/sdk_update_post_build_request.go.tpl
+      # Output has no ConstituentsPerAggregate and a conditional CoolingPeriod
+      # default; keep what the user declared.
+      sdk_create_post_set_output:
+        template_path: hooks/volume/sdk_create_post_set_output.go.tpl
+      # FSx reorders the OpenZFS client configurations and quota entries and
+      # always reports the root (Id 0, quota 0) quotas; treat those as equal.
+      delta_pre_compare:
+        template_path: hooks/volume/delta_pre_compare.go.tpl
+      # Same restore after Describe; FAILED is made Terminal; tags are read via
+      # ListTagsForResource (skipped during deletion).
+      sdk_read_many_post_set_output:
+        template_path: hooks/volume/sdk_read_many_post_set_output.go.tpl
+      # Delete-time options come from annotations; none set sends nothing.
+      # FinalBackupTags is not supported.
+      sdk_delete_post_build_request:
+        template_path: hooks/volume/sdk_delete_post_build_request.go.tpl
+      # Delete is async: record DELETING and hold the finalizer until Describe
+      # reports VolumeNotFound.
+      sdk_delete_post_request:
+        template_path: hooks/volume/sdk_delete_post_request.go.tpl
+    # ONTAP settles in CREATED, OpenZFS in AVAILABLE. FAILED is made Terminal
+    # by the read hook; MISCONFIGURED is recoverable and stays retryable.
+    synced:
+      when:
+        - path: Status.Lifecycle
+          in: [ "CREATED", "AVAILABLE" ]
+    # Skip a redundant DeleteVolume while DELETING. Allow-list because `when`
+    # has no `not_in`.
+    deletable:
+      when:
+        - path: Status.Lifecycle
+          in: [ "AVAILABLE", "CREATED", "CREATING", "PENDING", "FAILED", "MISCONFIGURED" ]
+    # FSx rejects UpdateVolume while CREATING; DELETING is held too.
+    # Allow-list because `when` has no `not_in`.
+    updateable:
+      when:
+        - path: Status.Lifecycle
+          in: [ "AVAILABLE", "CREATED", "PENDING", "FAILED", "MISCONFIGURED" ]
+    # Terminal only for codes fixable by editing the Spec.
+    exceptions:
+      errors:
+        404:
+          code: VolumeNotFound
+      terminal_codes:
+        - MissingVolumeConfiguration
+    fields:
+      # Only `ARN`/`VolumeARN` are auto-detected; syncTags reads the ARN from
+      # Status.ACKResourceMetadata.ARN.
+      ResourceARN:
+        is_arn: true
+      # Absent from UpdateVolumeInput. Without go_tag the Go-keyword escape
+      # would serialize this as `type_`.
+      Type:
+        is_immutable: true
+        go_tag: json:"type,omitempty"
+      # Tags are synced via TagResource/UntagResource; keep desired's.
+      Tags:
+        set:
+          - method: Update
+            ignore: true
+      # UpdateVolume's response reports pre-update values; keep desired's.
+      Name:
+        set:
+          - method: Update
+            ignore: true
+      OntapConfiguration:
+        set:
+          - method: Update
+            ignore: true
+      OpenZFSConfiguration:
+        set:
+          - method: Update
+            ignore: true
+      # Create-only (absent from the Update shapes); without is_immutable an
+      # edit would be silently dropped. Known gap (community#3097): the CEL rule
+      # skips an absent old value and cannot see ...Ref changes.
+      OntapConfiguration.StorageVirtualMachineId:
+        is_immutable: true
+        references:
+          resource: StorageVirtualMachine
+          path: Status.ID
+      # Immutable per member: a struct-level rule would reject late-init of
+      # Aggregates when only ConstituentsPerAggregate is declared.
+      OntapConfiguration.AggregateConfiguration.ConstituentsPerAggregate:
+        is_immutable: true
+      # Stutters with both the parent and the kind. Defaults to RW;
+      # late-initialized like the server-defaulted members below.
+      OntapConfiguration.OntapVolumeType:
+        is_immutable: true
+        go_tag: json:"type,omitempty"
+        late_initialize:
+          skip_incomplete_check: {}
+      # Stutters with the kind. Defaults to FLEXVOL; late-initialized.
+      OntapConfiguration.VolumeStyle:
+        is_immutable: true
+        go_tag: json:"style,omitempty"
+        late_initialize:
+          skip_incomplete_check: {}
+      OntapConfiguration.SnaplockConfiguration.SnaplockType:
+        is_immutable: true
+      # Keyword escape for the shared SnapLock shapes (same as Backup).
+      # OpenZFSUserOrGroupQuota.Type stays `type_`: it is shared with the
+      # released FileSystem CRD.
+      OntapConfiguration.SnaplockConfiguration.AutocommitPeriod.Type:
+        go_tag: json:"type,omitempty"
+      OntapConfiguration.SnaplockConfiguration.RetentionPeriod.DefaultRetention.Type:
+        go_tag: json:"type,omitempty"
+      # Resolves only when the parent is a Volume CR. The file system's root
+      # volume is not a CR, so a child of the root sets the ID directly.
+      OpenZFSConfiguration.ParentVolumeId:
+        is_immutable: true
+        references:
+          resource: Volume
+          path: Status.ID
+      # Defaults to false; late-initialized.
+      OpenZFSConfiguration.CopyTagsToSnapshots:
+        is_immutable: true
+        late_initialize:
+          skip_incomplete_check: {}
+      OpenZFSConfiguration.OriginSnapshot:
+        is_immutable: true
+      # FSx fills these in when omitted; late-init copies them from Describe to
+      # avoid a perpetual delta (asserted in test_volume.py). Not
+      # late-initialized: CoolingPeriod (conditional default, see read hook) and
+      # StorageVirtualMachineId/ParentVolumeId (would break *Ref resolution).
+      OntapConfiguration.SecurityStyle:
+        late_initialize:
+          skip_incomplete_check: {}
+      OntapConfiguration.SnapshotPolicy:
+        late_initialize:
+          skip_incomplete_check: {}
+      OntapConfiguration.TieringPolicy.Name:
+        late_initialize:
+          skip_incomplete_check: {}
+      OntapConfiguration.CopyTagsToBackups:
+        late_initialize:
+          skip_incomplete_check: {}
+      OntapConfiguration.AggregateConfiguration.Aggregates:
+        is_immutable: true
+        late_initialize:
+          skip_incomplete_check: {}
+      OpenZFSConfiguration.DataCompressionType:
+        late_initialize:
+          skip_incomplete_check: {}
+      OpenZFSConfiguration.RecordSizeKiB:
+        late_initialize:
+          skip_incomplete_check: {}
+      OpenZFSConfiguration.ReadOnly:
+        late_initialize:
+          skip_incomplete_check: {}
+      # -1 (no quota/reservation) is accepted back by UpdateVolume.
+      OpenZFSConfiguration.StorageCapacityQuotaGiB:
+        late_initialize:
+          skip_incomplete_check: {}
+      OpenZFSConfiguration.StorageCapacityReservationGiB:
+        late_initialize:
+          skip_incomplete_check: {}
+    print:
+      add_age_column: true
+      add_synced_column: true
+      order_by: index
+      additional_columns:
+        - name: ID
+          json_path: .status.id
+          type: string
+          index: 10
+        - name: TYPE
+          json_path: .spec.type
+          type: string
+          index: 15
+        - name: NAME
+          json_path: .spec.name
+          type: string
+          index: 20
+        - name: FILESYSTEM
+          json_path: .status.fileSystemID
+          type: string
+          index: 25
+          priority: 1
         - name: STATE
           json_path: .status.lifecycle
           type: string
