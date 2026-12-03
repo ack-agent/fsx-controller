@@ -15,14 +15,20 @@ package util
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	ackv1alpha1 "github.com/aws-controllers-k8s/runtime/apis/core/v1alpha1"
+	ackmetrics "github.com/aws-controllers-k8s/runtime/pkg/metrics"
 	acktags "github.com/aws-controllers-k8s/runtime/pkg/tags"
 	"github.com/aws/aws-sdk-go-v2/aws"
+	svcsdk "github.com/aws/aws-sdk-go-v2/service/fsx"
 	svcsdktypes "github.com/aws/aws-sdk-go-v2/service/fsx/types"
 
 	svcapitypes "github.com/aws-controllers-k8s/fsx-controller/apis/v1alpha1"
@@ -178,5 +184,116 @@ func TestSyncTagsNoOpMakesNoAPICalls(t *testing.T) {
 	)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
+	}
+}
+
+// newListTagsClient returns an FSx client whose ListTagsForResource calls are
+// answered, in order, from pages (or with a 400 when status is non-200). It
+// also returns a func reporting the request bodies it received.
+func newListTagsClient(t *testing.T, status int, pages ...string) (*svcsdk.Client, func() []map[string]any) {
+	t.Helper()
+	var mu sync.Mutex
+	var requests []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		defer mu.Unlock()
+		requests = append(requests, body)
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"__type":"ResourceNotFound","Message":"gone"}`))
+			return
+		}
+		page := "{}"
+		if len(requests) <= len(pages) {
+			page = pages[len(requests)-1]
+		}
+		_, _ = w.Write([]byte(page))
+	}))
+	t.Cleanup(srv.Close)
+	client := svcsdk.New(svcsdk.Options{
+		Region:           "us-west-2",
+		BaseEndpoint:     aws.String(srv.URL),
+		Credentials:      aws.AnonymousCredentials{},
+		HTTPClient:       srv.Client(),
+		RetryMaxAttempts: 1,
+	})
+	return client, func() []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]map[string]any(nil), requests...)
+	}
+}
+
+const testTagsARN = "arn:aws:fsx:us-west-2:123456789012:volume/fs-1/fsvol-1"
+
+func TestGetTagsPaginates(t *testing.T) {
+	client, calls := newListTagsClient(t, http.StatusOK,
+		`{"Tags":[{"Key":"a","Value":"1"}],"NextToken":"page2"}`,
+		`{"Tags":[{"Key":"b","Value":"2"}],"NextToken":""}`,
+	)
+	tags, err := GetTags(context.Background(), client, ackmetrics.NewMetrics("fsx"), testTagsARN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := apiTags("a", "1", "b", "2"); !reflect.DeepEqual(tags, want) {
+		t.Fatalf("tags = %v, want %v", tags, want)
+	}
+	requests := calls()
+	if len(requests) != 2 {
+		t.Fatalf("got %d ListTagsForResource calls, want 2", len(requests))
+	}
+	if got := requests[0]["ResourceARN"]; got != testTagsARN {
+		t.Errorf("ResourceARN = %v, want %s", got, testTagsARN)
+	}
+	if got := requests[1]["NextToken"]; got != "page2" {
+		t.Errorf("second call NextToken = %v, want page2", got)
+	}
+}
+
+func TestGetTagsNoTagsIsNil(t *testing.T) {
+	client, _ := newListTagsClient(t, http.StatusOK, `{"Tags":[]}`)
+	tags, err := GetTags(context.Background(), client, ackmetrics.NewMetrics("fsx"), testTagsARN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tags != nil {
+		t.Fatalf("tags = %v, want nil (matches an unset Spec.Tags)", tags)
+	}
+}
+
+func TestGetTagsError(t *testing.T) {
+	client, _ := newListTagsClient(t, http.StatusBadRequest)
+	tags, err := GetTags(context.Background(), client, ackmetrics.NewMetrics("fsx"), testTagsARN)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if tags != nil {
+		t.Fatalf("tags = %v, want nil on error", tags)
+	}
+}
+
+func TestCopyTags(t *testing.T) {
+	if got := CopyTags(nil); got != nil {
+		t.Fatalf("CopyTags(nil) = %v, want nil", got)
+	}
+	if got := CopyTags([]*svcapitypes.Tag{}); got == nil || len(got) != 0 {
+		t.Fatalf("CopyTags(empty) = %v, want non-nil empty", got)
+	}
+
+	src := apiTags("k", "v")
+	got := CopyTags(src)
+	if !reflect.DeepEqual(got, src) {
+		t.Fatalf("copy = %v, want %v", got, src)
+	}
+	*got[0].Value = "changed"
+	if *src[0].Value != "v" {
+		t.Fatal("writing the copy changed the source tag")
+	}
+	got[0] = nil
+	if src[0] == nil {
+		t.Fatal("copy shares the source slice")
 	}
 }

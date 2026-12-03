@@ -31,6 +31,29 @@ METRICS_SERVICE = "ack-fsx-metrics-service:8080"
 METRICS_NAMESPACE = "ack-system"
 OUTBOUND_API_REQUESTS_METRIC = "ack_outbound_api_requests_total"
 
+# Tags used by the tag create/update e2e steps.
+TAG_KEY = "ack-fsx-e2e"
+INITIAL_TAG_VALUE = "initial"
+UPDATED_TAG_VALUE = "updated"
+SECOND_TAG_KEY = "ack-fsx-e2e-second"
+SECOND_TAG_VALUE = "second"
+NEW_TAG_KEY = "ack-fsx-e2e-new"
+NEW_TAG_VALUE = "new"
+
+INITIAL_TAGS = {TAG_KEY: INITIAL_TAG_VALUE, SECOND_TAG_KEY: SECOND_TAG_VALUE}
+# TAG_KEY changed, SECOND_TAG_KEY removed and NEW_TAG_KEY added.
+UPDATED_TAGS = {TAG_KEY: UPDATED_TAG_VALUE, NEW_TAG_KEY: NEW_TAG_VALUE}
+
+
+def delete_cr(ref, wait_periods, period_length):
+    """Deletes the CR if it exists and asserts it is gone."""
+    if k8s.get_resource_exists(ref):
+        _, deleted = k8s.delete_custom_resource(
+            ref, wait_periods=wait_periods, period_length=period_length,
+        )
+        assert deleted
+        assert not k8s.get_resource_exists(ref)
+
 
 def get_controller_api_call_count(op_id: str) -> int:
     """Returns the controller's ack_outbound_api_requests_total for op_id.
@@ -163,6 +186,22 @@ class FSxResourceValidator:
         if item is None:
             return {}
         return {t["Key"]: t["Value"] for t in item.get("Tags", [])}
+
+    def list_tags(self, resource_id: str) -> Dict[str, str]:
+        """Tags from ListTagsForResource on the resource's ARN, for resources
+        whose Describe does not report tags (SVMs, volumes)."""
+        item = self.get(resource_id)
+        if item is None:
+            return {}
+        tags = {}
+        kwargs = {"ResourceARN": item["ResourceARN"]}
+        while True:
+            resp = self.fsx_client.list_tags_for_resource(**kwargs)
+            tags.update({t["Key"]: t["Value"] for t in resp.get("Tags", [])})
+            token = resp.get("NextToken")
+            if not token:
+                return tags
+            kwargs["NextToken"] = token
 
     def wait_until(
         self,
@@ -379,21 +418,9 @@ class StorageVirtualMachineValidator(FSxResourceValidator):
             gone_period_length=15,
         )
 
-    def get_tags(self, resource_id: str) -> Dict[str, str]:
-        """DescribeStorageVirtualMachines does not report SVM tags, so read
-        them with ListTagsForResource on the SVM's ARN."""
-        item = self.get(resource_id)
-        if item is None:
-            return {}
-        tags = {}
-        kwargs = {"ResourceARN": item["ResourceARN"]}
-        while True:
-            resp = self.fsx_client.list_tags_for_resource(**kwargs)
-            tags.update({t["Key"]: t["Value"] for t in resp.get("Tags", [])})
-            token = resp.get("NextToken")
-            if not token:
-                return tags
-            kwargs["NextToken"] = token
+    # DescribeStorageVirtualMachines does not report SVM tags; never compare
+    # against it.
+    get_tags = FSxResourceValidator.list_tags
 
 
 # Not-found codes VolumeValidator maps to None.
@@ -413,22 +440,5 @@ class VolumeValidator(FSxResourceValidator):
             gone_period_length=15,
         )
 
-    def list_tags(self, resource_id: str) -> Dict[str, str]:
-        """Tags from ListTagsForResource. DescribeVolumes does not report
-        volume tags (as with SVMs), so the controller reads them the same
-        way."""
-        item = self.get(resource_id)
-        if item is None:
-            return {}
-        tags = {}
-        kwargs = {"ResourceARN": item["ResourceARN"]}
-        while True:
-            resp = self.fsx_client.list_tags_for_resource(**kwargs)
-            tags.update({t["Key"]: t["Value"] for t in resp.get("Tags", [])})
-            token = resp.get("NextToken")
-            if not token:
-                return tags
-            kwargs["NextToken"] = token
-
-    # Describe has no volume tags; never compare against it.
-    get_tags = list_tags
+    # DescribeVolumes does not report volume tags; never compare against it.
+    get_tags = FSxResourceValidator.list_tags

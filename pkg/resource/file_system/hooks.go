@@ -552,10 +552,9 @@ func setDeleteFileSystemConfiguration(
 	}
 	params, err := util.ParseDeletionAnnotations(r.ko.ObjectMeta.GetAnnotations())
 	if err != nil {
-		// Retrying cannot fix a malformed annotation value. Surface it as
-		// terminal so the condition message tells the user what to correct;
-		// editing the annotation triggers a fresh reconcile.
-		return ackerr.NewTerminalError(err)
+		// Retryable, not Terminal: an annotation edit doesn't bump the generation,
+		// so a Terminal error would stall the delete until the next resync.
+		return err
 	}
 	switch svcsdktypes.FileSystemType(*r.ko.Spec.Type) {
 	case svcsdktypes.FileSystemTypeLustre:

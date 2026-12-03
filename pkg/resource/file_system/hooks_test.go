@@ -1896,28 +1896,41 @@ func TestSetDeleteFileSystemConfigurationNilType(t *testing.T) {
 }
 
 // TestSetDeleteFileSystemConfigurationBadAnnotation asserts a malformed
-// annotation is terminal. A plain error would requeue forever, and silently
-// defaulting would destroy a final backup the user explicitly asked for.
+// annotation is a retryable, non-terminal error. An annotation edit does not
+// bump the generation, so a Terminal error would leave the delete stuck until
+// the next resync; silently defaulting would destroy a final backup the user
+// explicitly asked for.
 func TestSetDeleteFileSystemConfigurationBadAnnotation(t *testing.T) {
-	r := newAnnotatedResource(aws.String("WINDOWS"), skipFinalBackupAnnotation("nope"))
-	input := &svcsdk.DeleteFileSystemInput{}
+	for _, tc := range []struct {
+		name       string
+		typ        string
+		annotation string
+		value      string
+	}{
+		{"skip final backup", "WINDOWS", svcapitypes.SkipFinalBackupAnnotation, "nope"},
+		{"OpenZFS options", "OPENZFS", svcapitypes.OpenZFSDeleteOptionsAnnotation, "NOT_AN_OPTION"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newAnnotatedResource(aws.String(tc.typ), map[string]string{tc.annotation: tc.value})
+			input := &svcsdk.DeleteFileSystemInput{}
 
-	err := setDeleteFileSystemConfiguration(r, input)
-	if err == nil {
-		t.Fatal("expected an error for an unparseable annotation value")
-	}
-
-	var terminal *ackerr.TerminalError
-	if !errors.As(err, &terminal) {
-		t.Errorf("error is %T, want *ackerr.TerminalError", err)
-	}
-	// The message has to name the annotation, since it is the only thing the
-	// user can act on from the resource's condition.
-	if !strings.Contains(err.Error(), svcapitypes.SkipFinalBackupAnnotation) {
-		t.Errorf("error %q does not name the offending annotation", err.Error())
-	}
-	if input.WindowsConfiguration != nil {
-		t.Error("no config should be built when the annotation is invalid")
+			err := setDeleteFileSystemConfiguration(r, input)
+			if err == nil {
+				t.Fatal("expected an error for an unparseable annotation value")
+			}
+			var terminal *ackerr.TerminalError
+			if errors.As(err, &terminal) {
+				t.Errorf("error is %T, want a retryable (non-terminal) error", err)
+			}
+			// The message has to name the annotation, since it is the only
+			// thing the user can act on from the resource's condition.
+			if !strings.Contains(err.Error(), tc.annotation) {
+				t.Errorf("error %q does not name the offending annotation", err.Error())
+			}
+			if input.WindowsConfiguration != nil || input.OpenZFSConfiguration != nil {
+				t.Error("no config should be built when the annotation is invalid")
+			}
+		})
 	}
 }
 

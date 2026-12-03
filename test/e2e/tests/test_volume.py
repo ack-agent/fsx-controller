@@ -44,10 +44,17 @@ from acktest.resources import random_suffix_name
 from e2e import CRD_GROUP, CRD_VERSION, load_fsx_resource, service_marker
 from e2e.replacement_values import REPLACEMENT_VALUES
 from e2e.tests.helper import (
+    INITIAL_TAG_VALUE,
+    INITIAL_TAGS,
+    SECOND_TAG_KEY,
+    SECOND_TAG_VALUE,
+    TAG_KEY,
+    UPDATED_TAGS,
     BackupValidator,
     FSxValidator,
     StorageVirtualMachineValidator,
     VolumeValidator,
+    delete_cr,
     get_controller_api_call_count,
     wait_for_synced_or_terminal,
 )
@@ -60,18 +67,6 @@ BACKUP_RESOURCE_PLURAL = "backups"
 SKIP_FINAL_BACKUP_ANNOTATION = "fsx.services.k8s.aws/skip-final-backup"
 OPENZFS_DELETE_OPTIONS_ANNOTATION = "fsx.services.k8s.aws/openzfs-delete-options"
 DELETION_POLICY_ANNOTATION = "services.k8s.aws/deletion-policy"
-
-TAG_KEY = "ack-fsx-e2e"
-INITIAL_TAG_VALUE = "initial"
-UPDATED_TAG_VALUE = "updated"
-SECOND_TAG_KEY = "ack-fsx-e2e-second"
-SECOND_TAG_VALUE = "second"
-NEW_TAG_KEY = "ack-fsx-e2e-new"
-NEW_TAG_VALUE = "new"
-
-INITIAL_TAGS = {TAG_KEY: INITIAL_TAG_VALUE, SECOND_TAG_KEY: SECOND_TAG_VALUE}
-# TAG_KEY changed, SECOND_TAG_KEY removed and NEW_TAG_KEY added.
-UPDATED_TAGS = {TAG_KEY: UPDATED_TAG_VALUE, NEW_TAG_KEY: NEW_TAG_VALUE}
 
 GIB = 1024 ** 3
 ONTAP_INITIAL_SIZE = 20 * GIB
@@ -114,15 +109,6 @@ BACKUP_DELETE_WAIT_PERIODS = 20
 BACKUP_DELETE_PERIOD_LENGTH = 15
 
 
-def _delete_cr(ref, wait_periods, period_length):
-    if k8s.get_resource_exists(ref):
-        _, deleted = k8s.delete_custom_resource(
-            ref, wait_periods=wait_periods, period_length=period_length,
-        )
-        assert deleted
-        assert not k8s.get_resource_exists(ref)
-
-
 def _ref(plural, name):
     return k8s.CustomResourceReference(
         CRD_GROUP, CRD_VERSION, plural, name, namespace="default",
@@ -163,7 +149,7 @@ def _create_file_system(fsx_client, template, prefix):
         if file_system_id is None and k8s.get_resource_exists(ref):
             cr = k8s.get_resource(ref) or {}
             file_system_id = cr.get("status", {}).get("id")
-        _delete_cr(ref, FS_DELETE_WAIT_PERIODS, FS_DELETE_PERIOD_LENGTH)
+        delete_cr(ref, FS_DELETE_WAIT_PERIODS, FS_DELETE_PERIOD_LENGTH)
         if file_system_id is not None:
             assert FSxValidator(fsx_client).wait_until_gone(file_system_id)
 
@@ -189,7 +175,7 @@ def _cleanup_volume(fsx_client, ref):
     volume_id = None
     if k8s.get_resource_exists(ref):
         volume_id = (k8s.get_resource(ref) or {}).get("status", {}).get("id")
-    _delete_cr(ref, VOLUME_DELETE_WAIT_PERIODS, VOLUME_DELETE_PERIOD_LENGTH)
+    delete_cr(ref, VOLUME_DELETE_WAIT_PERIODS, VOLUME_DELETE_PERIOD_LENGTH)
     if volume_id is not None:
         assert VolumeValidator(fsx_client).wait_until_gone(volume_id)
 
@@ -288,7 +274,7 @@ def _adopt_and_assert(fsx_client, validator, volume_id, check):
         assert cr["status"]["id"] == volume_id
         check(cr)
     finally:
-        _delete_cr(adopted_ref, VOLUME_DELETE_WAIT_PERIODS, VOLUME_DELETE_PERIOD_LENGTH)
+        delete_cr(adopted_ref, VOLUME_DELETE_WAIT_PERIODS, VOLUME_DELETE_PERIOD_LENGTH)
     # deletion-policy: retain must leave the volume in place.
     assert validator.get(volume_id) is not None
 
@@ -324,7 +310,7 @@ def _backup_by_volume_ref_and_assert(fsx_client, volume_ref, volume_id):
     finally:
         if backup_id is None and k8s.get_resource_exists(backup_ref):
             backup_id = (k8s.get_resource(backup_ref) or {}).get("status", {}).get("id")
-        _delete_cr(backup_ref, BACKUP_DELETE_WAIT_PERIODS, BACKUP_DELETE_PERIOD_LENGTH)
+        delete_cr(backup_ref, BACKUP_DELETE_WAIT_PERIODS, BACKUP_DELETE_PERIOD_LENGTH)
         if backup_id is not None:
             assert BackupValidator(fsx_client).wait_until_gone(backup_id)
 
@@ -367,7 +353,7 @@ def ontap_svm(fsx_client, ontap_file_system):
     finally:
         if svm_id is None and k8s.get_resource_exists(ref):
             svm_id = (k8s.get_resource(ref) or {}).get("status", {}).get("id")
-        _delete_cr(ref, SVM_DELETE_WAIT_PERIODS, SVM_DELETE_PERIOD_LENGTH)
+        delete_cr(ref, SVM_DELETE_WAIT_PERIODS, SVM_DELETE_PERIOD_LENGTH)
         if svm_id is not None:
             assert StorageVirtualMachineValidator(fsx_client).wait_until_gone(svm_id)
 
@@ -566,7 +552,7 @@ class TestOntapVolume:
         k8s.patch_custom_resource(ref, {
             "metadata": {"annotations": {SKIP_FINAL_BACKUP_ANNOTATION: None}},
         })
-        _delete_cr(ref, VOLUME_DELETE_WAIT_PERIODS, VOLUME_DELETE_PERIOD_LENGTH)
+        delete_cr(ref, VOLUME_DELETE_WAIT_PERIODS, VOLUME_DELETE_PERIOD_LENGTH)
         # The finalizer is held until Describe reports VolumeNotFound.
         assert validator.wait_until_gone(volume_id, wait_periods=4, period_length=15)
 
@@ -735,7 +721,7 @@ class TestOpenZFSVolume:
         k8s.patch_custom_resource(child_ref, {
             "metadata": {"annotations": {DELETION_POLICY_ANNOTATION: "retain"}},
         })
-        _delete_cr(child_ref, VOLUME_DELETE_WAIT_PERIODS, VOLUME_DELETE_PERIOD_LENGTH)
+        delete_cr(child_ref, VOLUME_DELETE_WAIT_PERIODS, VOLUME_DELETE_PERIOD_LENGTH)
         # Retained: the child volume is still there for the parent's delete.
         assert validator.get(child_id) is not None
         k8s.patch_custom_resource(ref, {
@@ -743,6 +729,6 @@ class TestOpenZFSVolume:
                 OPENZFS_DELETE_OPTIONS_ANNOTATION: "DELETE_CHILD_VOLUMES_AND_SNAPSHOTS",
             }},
         })
-        _delete_cr(ref, VOLUME_DELETE_WAIT_PERIODS, VOLUME_DELETE_PERIOD_LENGTH)
+        delete_cr(ref, VOLUME_DELETE_WAIT_PERIODS, VOLUME_DELETE_PERIOD_LENGTH)
         assert validator.wait_until_gone(volume_id)
         assert validator.wait_until_gone(child_id)

@@ -39,8 +39,18 @@ from acktest.resources import random_suffix_name
 from e2e import CRD_GROUP, CRD_VERSION, load_fsx_resource, service_marker
 from e2e.replacement_values import REPLACEMENT_VALUES
 from e2e.tests.helper import (
+    INITIAL_TAG_VALUE,
+    INITIAL_TAGS,
+    NEW_TAG_KEY,
+    NEW_TAG_VALUE,
+    SECOND_TAG_KEY,
+    SECOND_TAG_VALUE,
+    TAG_KEY,
+    UPDATED_TAG_VALUE,
+    UPDATED_TAGS,
     FSxValidator,
     StorageVirtualMachineValidator,
+    delete_cr,
     get_controller_api_call_count,
     wait_for_synced_or_terminal,
 )
@@ -48,19 +58,7 @@ from e2e.tests.helper import (
 FS_RESOURCE_PLURAL = "filesystems"
 SVM_RESOURCE_PLURAL = "storagevirtualmachines"
 
-TAG_KEY = "ack-fsx-e2e"
-INITIAL_TAG_VALUE = "initial"
-UPDATED_TAG_VALUE = "updated"
-SECOND_TAG_KEY = "ack-fsx-e2e-second"
-SECOND_TAG_VALUE = "second"
-NEW_TAG_KEY = "ack-fsx-e2e-new"
-NEW_TAG_VALUE = "new"
-
 ROOT_VOLUME_SECURITY_STYLE = "UNIX"
-
-INITIAL_TAGS = {TAG_KEY: INITIAL_TAG_VALUE, SECOND_TAG_KEY: SECOND_TAG_VALUE}
-# TAG_KEY changed, SECOND_TAG_KEY removed and NEW_TAG_KEY added.
-UPDATED_TAGS = {TAG_KEY: UPDATED_TAG_VALUE, NEW_TAG_KEY: NEW_TAG_VALUE}
 
 # ONTAP file system: up to ~30 min to AVAILABLE and ~10 min to disappear.
 FS_CREATE_WAIT_PERIODS = 80
@@ -76,15 +74,6 @@ SVM_MODIFY_WAIT_PERIODS = 40
 SVM_MODIFY_PERIOD_LENGTH = 15
 SVM_DELETE_WAIT_PERIODS = 60
 SVM_DELETE_PERIOD_LENGTH = 15
-
-
-def _delete_cr(ref, wait_periods, period_length):
-    if k8s.get_resource_exists(ref):
-        _, deleted = k8s.delete_custom_resource(
-            ref, wait_periods=wait_periods, period_length=period_length,
-        )
-        assert deleted
-        assert not k8s.get_resource_exists(ref)
 
 
 @pytest.fixture(scope="module")
@@ -118,7 +107,7 @@ def ontap_file_system(fsx_client):
         if file_system_id is None and k8s.get_resource_exists(ref):
             cr = k8s.get_resource(ref) or {}
             file_system_id = cr.get("status", {}).get("id")
-        _delete_cr(ref, FS_DELETE_WAIT_PERIODS, FS_DELETE_PERIOD_LENGTH)
+        delete_cr(ref, FS_DELETE_WAIT_PERIODS, FS_DELETE_PERIOD_LENGTH)
         if file_system_id is not None:
             assert FSxValidator(fsx_client).wait_until_gone(file_system_id)
 
@@ -173,7 +162,7 @@ def storage_virtual_machine(fsx_client, ontap_file_system):
         if svm_id is None and k8s.get_resource_exists(ref):
             cr = k8s.get_resource(ref) or {}
             svm_id = cr.get("status", {}).get("id")
-        _delete_cr(ref, SVM_DELETE_WAIT_PERIODS, SVM_DELETE_PERIOD_LENGTH)
+        delete_cr(ref, SVM_DELETE_WAIT_PERIODS, SVM_DELETE_PERIOD_LENGTH)
         if svm_id is not None:
             assert StorageVirtualMachineValidator(fsx_client).wait_until_gone(svm_id)
 
@@ -229,7 +218,7 @@ class TestStorageVirtualMachine:
         logging.info(f"Describe ActiveDirectoryConfiguration for non-AD SVM: {ad}")
         assert ad is None or ad.get("SelfManagedActiveDirectoryConfiguration") is None
 
-        aws_tags = validator.get_tags(svm_id)
+        aws_tags = validator.list_tags(svm_id)
         tags.assert_ack_system_tags(tags=aws_tags)
         tags.assert_equal_without_ack_tags(expected=INITIAL_TAGS, actual=aws_tags)
         tags.assert_equal(
@@ -287,7 +276,7 @@ class TestStorageVirtualMachine:
         # Describe does not report SVM tags, so poll ListTagsForResource.
         assert validator.wait_until(
             svm_id,
-            lambda _: tags.clean(validator.get_tags(svm_id)) == UPDATED_TAGS,
+            lambda _: tags.clean(validator.list_tags(svm_id)) == UPDATED_TAGS,
             "re-tagged",
             wait_periods=SVM_MODIFY_WAIT_PERIODS,
             period_length=SVM_MODIFY_PERIOD_LENGTH,
@@ -301,7 +290,7 @@ class TestStorageVirtualMachine:
             current_generation=True,
         )
 
-        aws_tags = validator.get_tags(svm_id)
+        aws_tags = validator.list_tags(svm_id)
         tags.assert_ack_system_tags(tags=aws_tags)
         tags.assert_equal_without_ack_tags(expected=UPDATED_TAGS, actual=aws_tags)
         cr = k8s.get_resource(ref)
@@ -312,7 +301,7 @@ class TestStorageVirtualMachine:
 
     def _delete_and_assert(self, ref, validator, svm_id):
         """The finalizer must be held until FSx has fully removed the SVM."""
-        _delete_cr(ref, SVM_DELETE_WAIT_PERIODS, SVM_DELETE_PERIOD_LENGTH)
+        delete_cr(ref, SVM_DELETE_WAIT_PERIODS, SVM_DELETE_PERIOD_LENGTH)
 
         # The CR is only gone once Describe reports NotFound, so AWS must
         # agree right away (allow a short eventual-consistency window).

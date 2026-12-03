@@ -77,9 +77,6 @@ resources:
       # in the delta, and makes FAILED (final) Terminal.
       sdk_read_many_post_set_output:
         template_path: hooks/backup/sdk_read_many_post_set_output.go.tpl
-    # Tags round-trip via DescribeBackups; synced from customUpdateBackup.
-    tags:
-      ignore: false
     # CREATING, PENDING, TRANSFERRING and COPYING requeue until AVAILABLE.
     # FAILED is final; the read hook makes it Terminal with
     # Status.FailureDetails.
@@ -201,9 +198,6 @@ resources:
       # reports DataRepositoryAssociationNotFound.
       sdk_delete_post_request:
         template_path: hooks/data_repository_association/sdk_delete_post_request.go.tpl
-    # Tags round-trip via DescribeDataRepositoryAssociations.
-    tags:
-      ignore: false
     synced:
       when:
         - path: Status.Lifecycle
@@ -278,6 +272,7 @@ resources:
     # Update*Configuration members diverge from the Create*Configuration shapes
     # the Spec is built from (e.g. Add/RemoveRouteTableIds vs one RouteTableIds
     # list), so the generated newUpdateRequestPayload does not compile.
+    # customUpdateFileSystem also syncs tags.
     update_operation:
       custom_method_name: customUpdateFileSystem
     # Drop the FileSystem prefix that stutters on a FileSystem kind.
@@ -316,10 +311,6 @@ resources:
         template_path: hooks/file_system/sdk_delete_pre_build_request.go.tpl
       sdk_delete_post_request:
         template_path: hooks/file_system/sdk_delete_post_request.go.tpl
-    # Tags round-trip via DescribeFileSystems. Because sdkUpdate is custom, the
-    # tag sync runs from customUpdateFileSystem, not a hook template.
-    tags:
-      ignore: false
     synced:
       when:
         - path: Status.Lifecycle
@@ -538,18 +529,14 @@ resources:
         template_path: hooks/storage_virtual_machine/sdk_update_pre_build_request.go.tpl
       # Restores the write-only AD Password secret reference (Describe never
       # returns it) and the create-only RootVolumeSecurityStyle when Describe
-      # omits it, reads tags via ListTagsForResource, and makes FAILED
-      # Terminal.
+      # omits it, reads tags via ListTagsForResource (Describe does not report
+      # SVM tags; skipped during deletion), and makes FAILED Terminal.
       sdk_read_many_post_set_output:
         template_path: hooks/storage_virtual_machine/sdk_read_many_post_set_output.go.tpl
       # Delete is async: record DELETING and hold the finalizer until Describe
       # reports StorageVirtualMachineNotFound.
       sdk_delete_post_request:
         template_path: hooks/storage_virtual_machine/sdk_delete_post_request.go.tpl
-    # DescribeStorageVirtualMachines does not report SVM tags (seen in e2e);
-    # the read hook fetches them with ListTagsForResource (rm.getTags).
-    tags:
-      ignore: false
     # CREATING and PENDING requeue until CREATED. MISCONFIGURED is documented
     # as recoverable and stays retryable; FAILED is made Terminal by the read
     # hook.

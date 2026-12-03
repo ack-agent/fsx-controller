@@ -14,6 +14,7 @@
 package storage_virtual_machine
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -211,4 +212,64 @@ func TestSetDeletingLifecycle(t *testing.T) {
 	if got := aws.ToString(r.ko.Status.Lifecycle); got != "DELETING" {
 		t.Fatalf("lifecycle = %q, want DELETING", got)
 	}
+}
+
+func TestSetTagsFromAWSSkips(t *testing.T) {
+	// No case may call ListTagsForResource (rm has no client).
+	rm := &resourceManager{}
+	key, value := "k", "v"
+	desired := &svcapitypes.StorageVirtualMachine{Spec: svcapitypes.StorageVirtualMachineSpec{
+		Tags: []*svcapitypes.Tag{{Key: &key, Value: &value}},
+	}}
+	arn := ackv1alpha1.AWSResourceName("arn:aws:fsx:us-west-2:111122223333:storage-virtual-machine/fs-1/svm-1")
+	withARN := func(ko *svcapitypes.StorageVirtualMachine) *svcapitypes.StorageVirtualMachine {
+		ko.Status.ACKResourceMetadata = &ackv1alpha1.ResourceMetadata{ARN: &arn}
+		return ko
+	}
+	deleting := string(svcsdktypes.StorageVirtualMachineLifecycleDeleting)
+
+	// Being deleted, or DELETING: Describe's nil tags are replaced with a
+	// copy of desired's, so nil is not patched onto spec.tags.
+	for name, ko := range map[string]*svcapitypes.StorageVirtualMachine{
+		"being deleted": withARN(&svcapitypes.StorageVirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &metav1.Time{}},
+		}),
+		"DELETING": withARN(&svcapitypes.StorageVirtualMachine{Status: svcapitypes.StorageVirtualMachineStatus{
+			Lifecycle: &deleting,
+		}}),
+	} {
+		if err := rm.setTagsFromAWS(context.Background(), desired, ko); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(ko.Spec.Tags) != 1 || *ko.Spec.Tags[0].Key != key || *ko.Spec.Tags[0].Value != value {
+			t.Fatalf("%s: tags = %v, want desired's", name, ko.Spec.Tags)
+		}
+		if ko.Spec.Tags[0] == desired.Spec.Tags[0] {
+			t.Fatalf("%s: tags alias desired's", name)
+		}
+	}
+
+	// No ARN yet: tags are left as they are.
+	ko := &svcapitypes.StorageVirtualMachine{}
+	other := "other"
+	ko.Spec.Tags = []*svcapitypes.Tag{{Key: &other}}
+	if err := rm.setTagsFromAWS(context.Background(), desired, ko); err != nil {
+		t.Fatalf("no ARN: %v", err)
+	}
+	if len(ko.Spec.Tags) != 1 || *ko.Spec.Tags[0].Key != other {
+		t.Fatalf("no ARN: tags changed to %v", ko.Spec.Tags)
+	}
+}
+
+func TestKeepDesiredTags(t *testing.T) {
+	k := "k"
+	ko := &svcapitypes.StorageVirtualMachine{Spec: svcapitypes.StorageVirtualMachineSpec{
+		Tags: []*svcapitypes.Tag{{Key: &k}},
+	}}
+	keepDesiredTags(&svcapitypes.StorageVirtualMachine{}, ko)
+	if ko.Spec.Tags != nil {
+		t.Fatalf("nil desired tags: tags = %v, want nil", ko.Spec.Tags)
+	}
+	keepDesiredTags(nil, nil)
+	keepDesiredTags(nil, &svcapitypes.StorageVirtualMachine{})
 }

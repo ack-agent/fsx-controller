@@ -102,3 +102,46 @@ func computeTagsDelta(
 	}
 	return toAdd, toRemove
 }
+
+// GetTags returns the tags FSx reports for arn, following ListTagsForResource
+// pagination. Some FSx Describe calls (SVMs, volumes) do not report tags, so
+// their read hooks use this instead; without it latest.Spec.Tags would always
+// be nil, leaving a permanent Spec.Tags delta and wiping spec.tags. No tags
+// returns nil, matching an unset Spec.Tags.
+func GetTags(
+	ctx context.Context,
+	client *svcsdk.Client,
+	metrics *ackmetrics.Metrics,
+	arn string,
+) ([]*svcapitypes.Tag, error) {
+	var tags []*svcapitypes.Tag
+	input := &svcsdk.ListTagsForResourceInput{ResourceARN: aws.String(arn)}
+	for {
+		resp, err := client.ListTagsForResource(ctx, input)
+		metrics.RecordAPICall("READ_MANY", "ListTagsForResource", err)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range resp.Tags {
+			tags = append(tags, &svcapitypes.Tag{Key: t.Key, Value: t.Value})
+		}
+		if resp.NextToken == nil || *resp.NextToken == "" {
+			break
+		}
+		input.NextToken = resp.NextToken
+	}
+	return tags, nil
+}
+
+// CopyTags returns a deep copy of tags (nil for nil), so a read resource can
+// carry desired's tags without aliasing them.
+func CopyTags(tags []*svcapitypes.Tag) []*svcapitypes.Tag {
+	if tags == nil {
+		return nil
+	}
+	out := make([]*svcapitypes.Tag, len(tags))
+	for i, t := range tags {
+		out[i] = t.DeepCopy()
+	}
+	return out
+}

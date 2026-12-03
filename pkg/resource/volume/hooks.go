@@ -61,47 +61,15 @@ func (rm *resourceManager) syncTags(
 	)
 }
 
-// getTags returns the volume's tags from ListTagsForResource. DescribeVolumes
-// does not report tags despite the model, which would otherwise leave a
-// permanent Spec.Tags delta and wipe spec.tags.
-func (rm *resourceManager) getTags(
-	ctx context.Context,
-	arn string,
-) (tags []*svcapitypes.Tag, err error) {
-	rlog := ackrtlog.FromContext(ctx)
-	exit := rlog.Trace("rm.getTags")
-	defer func() { exit(err) }()
-
-	tags = []*svcapitypes.Tag{}
-	input := &svcsdk.ListTagsForResourceInput{ResourceARN: aws.String(arn)}
-	for {
-		resp, err := rm.sdkapi.ListTagsForResource(ctx, input)
-		rm.metrics.RecordAPICall("READ_MANY", "ListTagsForResource", err)
-		if err != nil {
-			return nil, err
-		}
-		for _, t := range resp.Tags {
-			tags = append(tags, &svcapitypes.Tag{Key: t.Key, Value: t.Value})
-		}
-		if resp.NextToken == nil || *resp.NextToken == "" {
-			break
-		}
-		input.NextToken = resp.NextToken
-	}
-	if len(tags) == 0 {
-		return nil, nil
-	}
-	return tags, nil
-}
-
-// setTagsFromAWS sets ko.Spec.Tags from ListTagsForResource. It keeps
-// desired's tags during deletion, so a tag-read failure cannot block delete,
-// and does nothing until the ARN is known.
+// setTagsFromAWS sets ko.Spec.Tags from ListTagsForResource (see
+// util.GetTags): DescribeVolumes does not report volume tags despite the
+// model. It keeps desired's tags during deletion, so a tag-read failure cannot
+// block delete, and does nothing until the ARN is known.
 func (rm *resourceManager) setTagsFromAWS(
 	ctx context.Context,
 	desired *svcapitypes.Volume,
 	ko *svcapitypes.Volume,
-) error {
+) (err error) {
 	if ko.DeletionTimestamp != nil ||
 		(ko.Status.Lifecycle != nil &&
 			*ko.Status.Lifecycle == string(svcsdktypes.VolumeLifecycleDeleting)) {
@@ -111,7 +79,11 @@ func (rm *resourceManager) setTagsFromAWS(
 	if ko.Status.ACKResourceMetadata == nil || ko.Status.ACKResourceMetadata.ARN == nil {
 		return nil
 	}
-	tags, err := rm.getTags(ctx, string(*ko.Status.ACKResourceMetadata.ARN))
+	rlog := ackrtlog.FromContext(ctx)
+	exit := rlog.Trace("rm.setTagsFromAWS")
+	defer func() { exit(err) }()
+
+	tags, err := util.GetTags(ctx, rm.sdkapi, rm.metrics, string(*ko.Status.ACKResourceMetadata.ARN))
 	if err != nil {
 		return err
 	}
@@ -125,14 +97,7 @@ func keepDesiredTags(desired, ko *svcapitypes.Volume) {
 	if desired == nil || ko == nil {
 		return
 	}
-	if desired.Spec.Tags == nil {
-		ko.Spec.Tags = nil
-		return
-	}
-	ko.Spec.Tags = make([]*svcapitypes.Tag, len(desired.Spec.Tags))
-	for i, t := range desired.Spec.Tags {
-		ko.Spec.Tags[i] = t.DeepCopy()
-	}
+	ko.Spec.Tags = util.CopyTags(desired.Spec.Tags)
 }
 
 // restoreNonRoundTrippedSpecFields fixes up the ONTAP configuration that the

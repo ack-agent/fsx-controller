@@ -58,62 +58,44 @@ func (rm *resourceManager) syncTags(
 	)
 }
 
-// getTags returns the SVM's tags from ListTagsForResource.
-//
-// DescribeStorageVirtualMachines does not report SVM tags (e2e: Describe had no
-// Tags even after TagResource succeeded), so without this latest.Spec.Tags is
-// always nil: every reconcile sees a Spec.Tags delta and re-issues TagResource,
-// and removed tags are never untagged.
-func (rm *resourceManager) getTags(
-	ctx context.Context,
-	arn string,
-) (tags []*svcapitypes.Tag, err error) {
-	rlog := ackrtlog.FromContext(ctx)
-	exit := rlog.Trace("rm.getTags")
-	defer func() { exit(err) }()
-
-	tags = []*svcapitypes.Tag{}
-	input := &svcsdk.ListTagsForResourceInput{ResourceARN: aws.String(arn)}
-	for {
-		resp, err := rm.sdkapi.ListTagsForResource(ctx, input)
-		rm.metrics.RecordAPICall("READ_MANY", "ListTagsForResource", err)
-		if err != nil {
-			return nil, err
-		}
-		for _, t := range resp.Tags {
-			tags = append(tags, &svcapitypes.Tag{Key: t.Key, Value: t.Value})
-		}
-		if resp.NextToken == nil || *resp.NextToken == "" {
-			break
-		}
-		input.NextToken = resp.NextToken
-	}
-	if len(tags) == 0 {
-		return nil, nil
-	}
-	return tags, nil
-}
-
-// setTagsFromAWS replaces ko.Spec.Tags with the tags FSx reports for the SVM.
-// It is skipped while the SVM is DELETING, where tags no longer matter and
-// the delete path only needs Describe to report the SVM gone.
+// setTagsFromAWS sets ko.Spec.Tags from ListTagsForResource (see
+// util.GetTags): DescribeStorageVirtualMachines does not report SVM tags (e2e:
+// Describe had no Tags even after TagResource succeeded). It keeps desired's
+// tags during deletion, so a tag-read failure cannot block delete, and does
+// nothing until the ARN is known.
 func (rm *resourceManager) setTagsFromAWS(
 	ctx context.Context,
+	desired *svcapitypes.StorageVirtualMachine,
 	ko *svcapitypes.StorageVirtualMachine,
-) error {
-	if ko.Status.Lifecycle != nil &&
-		*ko.Status.Lifecycle == string(svcsdktypes.StorageVirtualMachineLifecycleDeleting) {
+) (err error) {
+	if ko.DeletionTimestamp != nil ||
+		(ko.Status.Lifecycle != nil &&
+			*ko.Status.Lifecycle == string(svcsdktypes.StorageVirtualMachineLifecycleDeleting)) {
+		keepDesiredTags(desired, ko)
 		return nil
 	}
 	if ko.Status.ACKResourceMetadata == nil || ko.Status.ACKResourceMetadata.ARN == nil {
 		return nil
 	}
-	tags, err := rm.getTags(ctx, string(*ko.Status.ACKResourceMetadata.ARN))
+	rlog := ackrtlog.FromContext(ctx)
+	exit := rlog.Trace("rm.setTagsFromAWS")
+	defer func() { exit(err) }()
+
+	tags, err := util.GetTags(ctx, rm.sdkapi, rm.metrics, string(*ko.Status.ACKResourceMetadata.ARN))
 	if err != nil {
 		return err
 	}
 	ko.Spec.Tags = tags
 	return nil
+}
+
+// keepDesiredTags sets ko.Spec.Tags to a deep copy of desired's tags, so a
+// nil from Describe (which reports no tags) is not patched onto the CR.
+func keepDesiredTags(desired, ko *svcapitypes.StorageVirtualMachine) {
+	if desired == nil || ko == nil {
+		return
+	}
+	ko.Spec.Tags = util.CopyTags(desired.Spec.Tags)
 }
 
 // restoreADPassword copies desired's ActiveDirectoryConfiguration
