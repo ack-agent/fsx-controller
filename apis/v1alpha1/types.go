@@ -48,6 +48,8 @@ type AdministrativeAction struct {
 	ProgressPercent *int64 `json:"progressPercent,omitempty"`
 	// A description of a specific Amazon FSx file system.
 	TargetFileSystemValues *FileSystem_SDK `json:"targetFileSystemValues,omitempty"`
+	// A snapshot of an Amazon FSx for OpenZFS volume.
+	TargetSnapshotValues *Snapshot_SDK `json:"targetSnapshotValues,omitempty"`
 	// Describes an Amazon FSx volume.
 	TargetVolumeValues *Volume_SDK `json:"targetVolumeValues,omitempty"`
 }
@@ -1515,13 +1517,22 @@ type SnaplockRetentionPeriod struct {
 	MinimumRetention *RetentionPeriod `json:"minimumRetention,omitempty"`
 }
 
+// A filter used to restrict the results of DescribeSnapshots calls. You can
+// use multiple filters to return results that meet all applied filter requirements.
+type SnapshotFilter struct {
+	Name   *string   `json:"name,omitempty"`
+	Values []*string `json:"values,omitempty"`
+}
+
 // A snapshot of an Amazon FSx for OpenZFS volume.
-type Snapshot struct {
+type Snapshot_SDK struct {
 	// The time that the resource was created, in seconds (since 1970-01-01T00:00:00Z),
 	// also known as Unix time.
 	CreationTime *metav1.Time `json:"creationTime,omitempty"`
+	Lifecycle    *string      `json:"lifecycle,omitempty"`
 	// Describes why a resource lifecycle state changed.
 	LifecycleTransitionReason *LifecycleTransitionReason `json:"lifecycleTransitionReason,omitempty"`
+	Name                      *string                    `json:"name,omitempty"`
 	// The Amazon Resource Name (ARN) for a given resource. ARNs uniquely identify
 	// Amazon Web Services resources. We require an ARN when you need to specify
 	// a resource unambiguously across all of Amazon Web Services. For more information,

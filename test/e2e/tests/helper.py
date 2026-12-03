@@ -442,3 +442,27 @@ class VolumeValidator(FSxResourceValidator):
 
     # DescribeVolumes does not report volume tags; never compare against it.
     get_tags = FSxResourceValidator.list_tags
+
+
+# Not-found codes SnapshotValidator maps to None.
+SNAPSHOT_NOT_FOUND_ERROR_CODES = frozenset(("SnapshotNotFound",))
+
+
+class SnapshotValidator(FSxResourceValidator):
+    def __init__(self, fsx_client):
+        super().__init__(
+            fsx_client,
+            describe=lambda i: fsx_client.describe_snapshots(
+                SnapshotIds=[i],
+            ).get("Snapshots", []),
+            not_found_error_codes=SNAPSHOT_NOT_FOUND_ERROR_CODES,
+            label="snapshot",
+            gone_wait_periods=20,
+            gone_period_length=15,
+        )
+
+    # The controller reads snapshot tags with ListTagsForResource; compare
+    # against the same source. get_described_tags reports what
+    # DescribeSnapshots itself returns, for the record.
+    get_described_tags = FSxResourceValidator.get_tags
+    get_tags = FSxResourceValidator.list_tags

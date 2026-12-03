@@ -4,7 +4,6 @@ ignore:
       - DataRepositoryTask
       - FileCache
       - FileSystemFromBackup
-      - Snapshot
       - VolumeFromBackup
   field_paths:
       # AdministrativeAction.TargetFileSystemValues is itself a FileSystem, so
@@ -14,6 +13,9 @@ ignore:
       # TargetVolumeValues (a Volume) and TargetSnapshotValues (a Snapshot with
       # its own AdministrativeActions). Progress reporting only.
       - Volume.AdministrativeActions
+      # Same recursion: AdministrativeAction.TargetSnapshotValues is a Snapshot.
+      # Progress reporting only.
+      - Snapshot.AdministrativeActions
       # Create input takes DNS-name strings; the output returns Alias structs
       # ({Name, Lifecycle}). Code-gen matches them by name and emits an
       # unassigned element var. `set.from` can't reach Alias.Name (a nested
@@ -495,6 +497,112 @@ resources:
           type: string
           index: 25
           priority: 1
+        - name: STATE
+          json_path: .status.lifecycle
+          type: string
+          index: 30
+  Snapshot:
+    # ClientRequestToken is an SDK idempotency token the middleware auto-fills.
+    ignore_idempotency_token: true
+    # Drop the Snapshot prefix that stutters on the kind. DescribeSnapshots'
+    # SnapshotIds input needs no rename: it matches the <Resource>Ids lookup,
+    # so the generated list request filters by Status.ID.
+    renames:
+      operations:
+        CreateSnapshot:
+          output_fields:
+            SnapshotId: ID
+        DescribeSnapshots:
+          output_fields:
+            SnapshotId: ID
+        UpdateSnapshot:
+          input_fields:
+            SnapshotId: ID
+          output_fields:
+            SnapshotId: ID
+        DeleteSnapshot:
+          input_fields:
+            SnapshotId: ID
+    hooks:
+      # Syncs tags (UpdateSnapshot has no Tags member) and skips the update
+      # call on tags-only changes.
+      sdk_update_pre_build_request:
+        template_path: hooks/snapshot/sdk_update_pre_build_request.go.tpl
+      # Reads tags via ListTagsForResource (skipped during deletion). Snapshot
+      # has no FAILED lifecycle, so there is no Terminal handling.
+      sdk_read_many_post_set_output:
+        template_path: hooks/snapshot/sdk_read_many_post_set_output.go.tpl
+      # Delete is async: record DELETING and hold the finalizer until Describe
+      # reports SnapshotNotFound.
+      sdk_delete_post_request:
+        template_path: hooks/snapshot/sdk_delete_post_request.go.tpl
+    # PENDING and CREATING requeue until AVAILABLE. There is no FAILED state.
+    synced:
+      when:
+        - path: Status.Lifecycle
+          in: [ "AVAILABLE" ]
+    # Skip a redundant DeleteSnapshot while DELETING. Allow-list of every
+    # SnapshotLifecycle value except DELETING because `when` has no `not_in`;
+    # a value FSx adds later would requeue the delete until this list is
+    # updated and the controller regenerated.
+    deletable:
+      when:
+        - path: Status.Lifecycle
+          in: [ "AVAILABLE", "CREATING", "PENDING" ]
+    # No terminal_codes: BadRequest is the catch-all; ServiceLimitExceeded is
+    # external; VolumeNotFound is fixed only through the immutable VolumeId
+    # (and is transient right after the parent volume is created);
+    # IncompatibleParameterError is an idempotency-token clash the SDK clears
+    # next reconcile.
+    exceptions:
+      errors:
+        404:
+          code: SnapshotNotFound
+    fields:
+      # Only `ARN`/`SnapshotARN` are auto-detected; syncTags reads the ARN from
+      # Status.ACKResourceMetadata.ARN.
+      ResourceARN:
+        is_arn: true
+      # Absent from UpdateSnapshotInput -- create-only. Resolves through
+      # VolumeRef only when the volume is a Volume CR; a file system's root
+      # volume is not, so set volumeID directly. Known gap (community#3097):
+      # the CEL rule is skipped when the old value is absent and cannot see
+      # VolumeRef changes; Describe still reports the actual VolumeId, so the
+      # delta remains visible.
+      VolumeId:
+        is_immutable: true
+        references:
+          resource: Volume
+          path: Status.ID
+      # Tags are synced via TagResource/UntagResource; keep desired's.
+      Tags:
+        set:
+          - method: Update
+            ignore: true
+      # UpdateSnapshot runs as an async SNAPSHOT_UPDATE action. Keep desired's
+      # name rather than the Update response; the next Describe reports the
+      # observed name. Not yet confirmed by e2e whether the response lags.
+      Name:
+        set:
+          - method: Update
+            ignore: true
+    print:
+      add_age_column: true
+      add_synced_column: true
+      order_by: index
+      additional_columns:
+        - name: ID
+          json_path: .status.id
+          type: string
+          index: 10
+        - name: VOLUME
+          json_path: .spec.volumeID
+          type: string
+          index: 15
+        - name: NAME
+          json_path: .spec.name
+          type: string
+          index: 20
         - name: STATE
           json_path: .status.lifecycle
           type: string

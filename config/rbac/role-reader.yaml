@@ -12,6 +12,7 @@ rules:
   - backups
   - datarepositoryassociations
   - filesystems
+  - snapshots
   - storagevirtualmachines
   - volumes
   verbs:
