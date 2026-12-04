@@ -275,11 +275,6 @@ func (rm *resourceManager) sdkCreate(
 	} else {
 		ko.Spec.Tags = nil
 	}
-	if resp.Snapshot.VolumeId != nil {
-		ko.Spec.VolumeID = resp.Snapshot.VolumeId
-	} else {
-		ko.Spec.VolumeID = nil
-	}
 
 	rm.setStatusDefaults(ko)
 	// The resource now exists in AWS and ko carries its identifiers. Mark any
@@ -411,11 +406,6 @@ func (rm *resourceManager) sdkUpdate(
 		ko.Status.ID = resp.Snapshot.SnapshotId
 	} else {
 		ko.Status.ID = nil
-	}
-	if resp.Snapshot.VolumeId != nil {
-		ko.Spec.VolumeID = resp.Snapshot.VolumeId
-	} else {
-		ko.Spec.VolumeID = nil
 	}
 
 	rm.setStatusDefaults(ko)

@@ -462,7 +462,7 @@ class SnapshotValidator(FSxResourceValidator):
         )
 
     # The controller reads snapshot tags with ListTagsForResource; compare
-    # against the same source. get_described_tags reports what
-    # DescribeSnapshots itself returns, for the record.
+    # against the same source. get_described_tags reads DescribeSnapshots'
+    # own Tags, which test_snapshot asserts is empty.
     get_described_tags = FSxResourceValidator.get_tags
     get_tags = FSxResourceValidator.list_tags

@@ -582,8 +582,18 @@ resources:
       # UpdateSnapshot is sent with the unchanged Name and succeeds, and
       # synced.when checks only Lifecycle, so the CR stays Synced=True on the
       # original volume.
+      # CreateSnapshot's response omits VolumeId (verified live) and the
+      # UpdateSnapshot response is not relied on to carry it, so keep
+      # desired's on both; otherwise the generated setter nils a
+      # directly-set volumeID and ResolveReferences fails every reconcile.
+      # Describe still fills it on adoption.
       VolumeId:
         is_immutable: true
+        set:
+          - method: Create
+            ignore: true
+          - method: Update
+            ignore: true
         references:
           resource: Volume
           path: Status.ID
@@ -597,7 +607,9 @@ resources:
       # reports the old Name for ~25s while Lifecycle stays AVAILABLE; a
       # reconcile in that window resends UpdateSnapshot, which fails with a
       # retryable BadRequest ("existing pending actions for the snapshot") and
-      # converges once Describe reports the new Name.
+      # converges once Describe reports the new Name. Because synced.when
+      # checks only Lifecycle, Synced=True can be reported before Describe
+      # shows the new Name (~15s observed live).
       Name:
         set:
           - method: Update

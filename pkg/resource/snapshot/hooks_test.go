@@ -68,7 +68,8 @@ func newSnapshot(spec svcapitypes.SnapshotSpec, lifecycle string) *resource {
 }
 
 // fakeFSx records the X-Amz-Target of every call. UpdateSnapshot is answered
-// with the old Name (as FSx does); every other call gets `{}`.
+// with the old Name (as FSx does) and CreateSnapshot without VolumeId (as FSx
+// does); every other call gets `{}`.
 type fakeFSx struct {
 	mu    sync.Mutex
 	calls []string
@@ -84,6 +85,9 @@ func (f *fakeFSx) handler(w http.ResponseWriter, r *http.Request) {
 	body := "{}"
 	if op == "UpdateSnapshot" {
 		body = `{"Snapshot":{"SnapshotId":"` + testSnapshotID + `","Name":"old-name","Lifecycle":"AVAILABLE"}}`
+	}
+	if op == "CreateSnapshot" {
+		body = `{"Snapshot":{"SnapshotId":"` + testSnapshotID + `","Name":"snap","Lifecycle":"PENDING","ResourceARN":"` + testSnapshotARN + `"}}`
 	}
 	_, _ = w.Write([]byte(body))
 }
@@ -146,6 +150,49 @@ func TestSdkUpdateNameOnly(t *testing.T) {
 	// The Update response reports the old Name; desired's must be kept.
 	if got := aws.ToString(updated.ko.Spec.Name); got != "new-name" {
 		t.Errorf("returned name = %q, want new-name", got)
+	}
+}
+
+const testVolumeID = "fsvol-0123456789abcdef0"
+
+func TestSdkCreateKeepsVolumeID(t *testing.T) {
+	rm, _ := newTestManager(t)
+	desired := &resource{ko: &svcapitypes.Snapshot{Spec: svcapitypes.SnapshotSpec{
+		Name:     aws.String("snap"),
+		VolumeID: aws.String(testVolumeID),
+	}}}
+
+	created, err := rm.sdkCreate(context.Background(), desired)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// The Create response omits VolumeId; desired's must be kept.
+	if got := aws.ToString(created.ko.Spec.VolumeID); got != testVolumeID {
+		t.Errorf("volumeID = %q, want %q", got, testVolumeID)
+	}
+	if got := aws.ToString(created.ko.Status.ID); got != testSnapshotID {
+		t.Errorf("status.id = %q, want %q", got, testSnapshotID)
+	}
+}
+
+func TestSdkUpdateKeepsVolumeID(t *testing.T) {
+	rm, _ := newTestManager(t)
+	latest := newSnapshot(svcapitypes.SnapshotSpec{
+		Name:     aws.String("old-name"),
+		VolumeID: aws.String(testVolumeID),
+	}, "AVAILABLE")
+	desired := newSnapshot(svcapitypes.SnapshotSpec{
+		Name:     aws.String("new-name"),
+		VolumeID: aws.String(testVolumeID),
+	}, "AVAILABLE")
+
+	updated, err := rm.sdkUpdate(context.Background(), desired, latest, deltaAt("Spec.Name"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// The Update response omits VolumeId; desired's must be kept.
+	if got := aws.ToString(updated.ko.Spec.VolumeID); got != testVolumeID {
+		t.Errorf("volumeID = %q, want %q", got, testVolumeID)
 	}
 }
 

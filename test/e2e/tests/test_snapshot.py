@@ -14,16 +14,13 @@
 """Integration tests for the FSx Snapshot resource.
 
 Topology: an OpenZFS FileSystem CR, a Volume CR whose parent is the file
-system's root volume (read through boto3; it is not a CR), and a Snapshot CR
-of that volume resolved through volumeRef.
+system's root volume (read through boto3; it is not a CR), a Snapshot CR
+of that volume resolved through volumeRef, and a second Snapshot CR of the
+root volume set through volumeID.
 
-Two questions the plan left open are recorded in the log for the PR:
-
-* whether DescribeSnapshots reports Tags (the controller reads them with
-  ListTagsForResource either way), and
-* how many UpdateSnapshot calls a rename costs before the resource settles
-  (Name ignores the Update response; if Describe lags, the delta would
-  resend UpdateSnapshot).
+The log records how many UpdateSnapshot calls a rename costs before the
+resource settles (Name ignores the Update response; if Describe lags, the
+delta would resend UpdateSnapshot).
 
 As in the other FSx tests, the lifecycle is one test so pytest-xdist cannot
 reorder the steps or build a second file system.
@@ -245,10 +242,12 @@ def _patch_tags_and_assert_no_update(ref, validator, snapshot_id, new_tags):
 
 @service_marker
 class TestSnapshot:
-    def test_crud(self, fsx_client, snapshot):
+    def test_crud(self, fsx_client, openzfs_file_system, snapshot):
+        (_, root_volume_id) = openzfs_file_system
         (ref, volume_cr_name, volume_id, snapshot_id, snapshot_name) = snapshot
         validator = SnapshotValidator(fsx_client)
         self._assert_created(ref, validator, volume_cr_name, volume_id, snapshot_id, snapshot_name)
+        self._volume_id_snapshot_and_assert(validator, root_volume_id)
         _patch_tags_and_assert_no_update(ref, validator, snapshot_id, UPDATED_TAGS)
         new_name = snapshot_name + RENAME_SUFFIX
         self._rename_and_assert(ref, validator, snapshot_id, new_name)
@@ -273,14 +272,72 @@ class TestSnapshot:
         assert snap["Name"] == snapshot_name
         assert snap["VolumeId"] == volume_id
         assert snap["ResourceARN"] == cr["status"]["ackResourceMetadata"]["arn"]
-        # Recorded for the PR: does DescribeSnapshots report tags? The
-        # controller reads them with ListTagsForResource either way.
-        logging.info(
-            "DescribeSnapshots Tags: %s; ListTagsForResource: %s",
-            validator.get_described_tags(snapshot_id),
-            validator.list_tags(snapshot_id),
-        )
+        # DescribeSnapshots never reports tags, which is why the read hook
+        # calls ListTagsForResource.
+        assert validator.get_described_tags(snapshot_id) == {}
         _assert_tags(validator, snapshot_id, cr, INITIAL_TAGS)
+
+    def _volume_id_snapshot_and_assert(self, validator, root_volume_id):
+        """Snapshots the root volume through volumeID (it is not a CR, so
+        volumeRef cannot be used). CreateSnapshot's response omits VolumeId;
+        the CR must keep volumeID and reach Synced, including after a
+        rename."""
+        cr_name = random_suffix_name("ack-fsx-snap-root", 32)
+        snapshot_name = random_suffix_name("ack-fsx-snap-root", 32)
+        replacements = REPLACEMENT_VALUES.copy()
+        replacements.update({
+            "SNAPSHOT_CR_NAME": cr_name,
+            "SNAPSHOT_NAME": snapshot_name,
+            "VOLUME_ID": root_volume_id,
+        })
+        resource_data = load_fsx_resource(
+            "snapshot_volume_id", additional_replacements=replacements,
+        )
+        ref = _ref(SNAPSHOT_RESOURCE_PLURAL, cr_name)
+        k8s.create_custom_resource(ref, resource_data)
+        snapshot_id = None
+        try:
+            time.sleep(CREATE_WAIT_AFTER_SECONDS)
+            assert k8s.wait_resource_consumed_by_controller(ref) is not None
+            # Record the ID before waiting for Synced so cleanup can wait for
+            # the snapshot even if the CR never syncs.
+            snapshot_id = (k8s.get_resource(ref) or {}).get("status", {}).get("id")
+            wait_for_synced_or_terminal(
+                ref, SNAPSHOT_CREATE_WAIT_PERIODS, SNAPSHOT_CREATE_PERIOD_LENGTH,
+            )
+            cr = k8s.get_resource(ref)
+            snapshot_id = cr["status"]["id"]
+            assert cr["spec"]["volumeID"] == root_volume_id
+            snap = validator.get(snapshot_id)
+            assert snap is not None
+            assert snap["VolumeId"] == root_volume_id
+            _assert_settled(ref)
+
+            new_name = snapshot_name + RENAME_SUFFIX
+            k8s.patch_custom_resource(ref, {"spec": {"name": new_name}})
+            time.sleep(MODIFY_WAIT_AFTER_SECONDS)
+            assert validator.wait_until(
+                snapshot_id,
+                lambda s: s["Name"] == new_name,
+                "renamed",
+                wait_periods=SNAPSHOT_MODIFY_WAIT_PERIODS,
+                period_length=SNAPSHOT_MODIFY_PERIOD_LENGTH,
+            )
+            wait_for_synced_or_terminal(
+                ref, SNAPSHOT_MODIFY_WAIT_PERIODS, SNAPSHOT_MODIFY_PERIOD_LENGTH,
+                current_generation=True,
+            )
+            cr = k8s.get_resource(ref)
+            assert cr["spec"]["volumeID"] == root_volume_id
+            assert cr["spec"]["name"] == new_name
+            _assert_settled(ref)
+        finally:
+            if snapshot_id is None and k8s.get_resource_exists(ref):
+                snapshot_id = (k8s.get_resource(ref) or {}).get("status", {}).get("id")
+            delete_cr(ref, SNAPSHOT_DELETE_WAIT_PERIODS, SNAPSHOT_DELETE_PERIOD_LENGTH)
+            # Gone before the file system fixture tears down.
+            if snapshot_id is not None:
+                assert validator.wait_until_gone(snapshot_id)
 
     def _rename_and_assert(self, ref, validator, snapshot_id, new_name):
         """Changes spec.name. UpdateSnapshot runs as an async SNAPSHOT_UPDATE
