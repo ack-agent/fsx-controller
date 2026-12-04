@@ -159,9 +159,9 @@ func (rm *resourceManager) sdkFind(
 
 	rm.setStatusDefaults(ko)
 	// Read tags from ListTagsForResource (skipped during deletion, keeping
-	// desired's). DescribeVolumes and DescribeStorageVirtualMachines do not
-	// report tags; whether DescribeSnapshots does is checked by
-	// test_snapshot.py.
+	// desired's). DescribeSnapshots does not report tags (Tags is always null,
+	// verified live), nor do DescribeVolumes and
+	// DescribeStorageVirtualMachines, so this hook is required.
 	if err := rm.setTagsFromAWS(ctx, r.ko, ko); err != nil {
 		return nil, err
 	}
@@ -353,6 +353,16 @@ func (rm *resourceManager) sdkUpdate(
 	}
 	if !delta.DifferentExcept("Spec.Tags") {
 		return desired, nil
+	}
+
+	if latest.ko.Status.Lifecycle != nil {
+		if !ackutil.InStrings(*latest.ko.Status.Lifecycle, []string{"AVAILABLE"}) {
+			return nil, ackrequeue.NeededAfter(
+				fmt.Errorf("resource is in %s state, cannot be updated",
+					*latest.ko.Status.Lifecycle),
+				time.Duration(30)*time.Second,
+			)
+		}
 	}
 
 	input, err := rm.newUpdateRequestPayload(ctx, desired, delta)

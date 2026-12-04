@@ -15,9 +15,17 @@ package snapshot
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 
 	ackv1alpha1 "github.com/aws-controllers-k8s/runtime/apis/core/v1alpha1"
+	ackcompare "github.com/aws-controllers-k8s/runtime/pkg/compare"
+	ackmetrics "github.com/aws-controllers-k8s/runtime/pkg/metrics"
+	ackrequeue "github.com/aws-controllers-k8s/runtime/pkg/requeue"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	svcsdk "github.com/aws/aws-sdk-go-v2/service/fsx"
 	svcsdktypes "github.com/aws/aws-sdk-go-v2/service/fsx/types"
@@ -26,22 +34,166 @@ import (
 	svcapitypes "github.com/aws-controllers-k8s/fsx-controller/apis/v1alpha1"
 )
 
-func TestSetDeletingLifecycle(t *testing.T) {
-	r := &resource{&svcapitypes.Snapshot{}}
-	setDeletingLifecycle(r, nil)
-	if got := aws.ToString(r.ko.Status.Lifecycle); got != "DELETING" {
-		t.Fatalf("fallback lifecycle = %q, want DELETING", got)
+const (
+	testSnapshotID  = "fsvolsnap-0123456789abcdef0"
+	testSnapshotARN = "arn:aws:fsx:us-west-2:123456789012:snapshot/fsvol-0123456789abcdef0/fsvolsnap-0123456789abcdef0"
+)
+
+func deltaAt(paths ...string) *ackcompare.Delta {
+	delta := ackcompare.NewDelta()
+	for _, p := range paths {
+		delta.Add(p, nil, nil)
 	}
-	r = &resource{&svcapitypes.Snapshot{}}
-	setDeletingLifecycle(r, &svcsdk.DeleteSnapshotOutput{})
-	if got := aws.ToString(r.ko.Status.Lifecycle); got != "DELETING" {
-		t.Fatalf("empty response lifecycle = %q, want DELETING", got)
+	return delta
+}
+
+func tagList(kv ...string) []*svcapitypes.Tag {
+	var out []*svcapitypes.Tag
+	for i := 0; i+1 < len(kv); i += 2 {
+		out = append(out, &svcapitypes.Tag{Key: aws.String(kv[i]), Value: aws.String(kv[i+1])})
 	}
-	setDeletingLifecycle(r, &svcsdk.DeleteSnapshotOutput{
-		Lifecycle: svcsdktypes.SnapshotLifecycleDeleting,
+	return out
+}
+
+func newSnapshot(spec svcapitypes.SnapshotSpec, lifecycle string) *resource {
+	arn := ackv1alpha1.AWSResourceName(testSnapshotARN)
+	return &resource{ko: &svcapitypes.Snapshot{
+		Spec: spec,
+		Status: svcapitypes.SnapshotStatus{
+			ID:                  aws.String(testSnapshotID),
+			ACKResourceMetadata: &ackv1alpha1.ResourceMetadata{ARN: &arn},
+			Lifecycle:           aws.String(lifecycle),
+		},
+	}}
+}
+
+// fakeFSx records the X-Amz-Target of every call. UpdateSnapshot is answered
+// with the old Name (as FSx does); every other call gets `{}`.
+type fakeFSx struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (f *fakeFSx) handler(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	target := r.Header.Get("X-Amz-Target")
+	op := target[strings.LastIndex(target, ".")+1:]
+	f.calls = append(f.calls, op)
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+	body := "{}"
+	if op == "UpdateSnapshot" {
+		body = `{"Snapshot":{"SnapshotId":"` + testSnapshotID + `","Name":"old-name","Lifecycle":"AVAILABLE"}}`
+	}
+	_, _ = w.Write([]byte(body))
+}
+
+func newTestManager(t *testing.T) (*resourceManager, *fakeFSx) {
+	t.Helper()
+	fake := &fakeFSx{}
+	srv := httptest.NewServer(http.HandlerFunc(fake.handler))
+	t.Cleanup(srv.Close)
+	client := svcsdk.New(svcsdk.Options{
+		Region:       "us-west-2",
+		BaseEndpoint: aws.String(srv.URL),
+		Credentials:  aws.AnonymousCredentials{},
+		HTTPClient:   srv.Client(),
 	})
-	if got := aws.ToString(r.ko.Status.Lifecycle); got != "DELETING" {
-		t.Fatalf("lifecycle = %q, want DELETING", got)
+	return &resourceManager{sdkapi: client, metrics: ackmetrics.NewMetrics("fsx")}, fake
+}
+
+func TestSdkUpdateTagsOnly(t *testing.T) {
+	rm, fake := newTestManager(t)
+	latest := newSnapshot(svcapitypes.SnapshotSpec{
+		Name: aws.String("snap"),
+		Tags: tagList("a", "initial", "b", "second"),
+	}, "AVAILABLE")
+	desired := newSnapshot(svcapitypes.SnapshotSpec{
+		Name: aws.String("snap"),
+		Tags: tagList("a", "updated", "c", "new"),
+	}, "AVAILABLE")
+
+	updated, err := rm.sdkUpdate(context.Background(), desired, latest, deltaAt("Spec.Tags"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if updated != desired {
+		t.Errorf("expected desired to be returned")
+	}
+	if got := strings.Join(fake.calls, ","); got != "UntagResource,TagResource" {
+		t.Errorf("calls = %q, want UntagResource,TagResource", got)
+	}
+}
+
+func TestSdkUpdateNameOnly(t *testing.T) {
+	rm, fake := newTestManager(t)
+	latest := newSnapshot(svcapitypes.SnapshotSpec{
+		Name: aws.String("old-name"),
+		Tags: tagList("a", "1"),
+	}, "AVAILABLE")
+	desired := newSnapshot(svcapitypes.SnapshotSpec{
+		Name: aws.String("new-name"),
+		Tags: tagList("a", "1"),
+	}, "AVAILABLE")
+
+	updated, err := rm.sdkUpdate(context.Background(), desired, latest, deltaAt("Spec.Name"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := strings.Join(fake.calls, ","); got != "UpdateSnapshot" {
+		t.Errorf("calls = %q, want UpdateSnapshot", got)
+	}
+	// The Update response reports the old Name; desired's must be kept.
+	if got := aws.ToString(updated.ko.Spec.Name); got != "new-name" {
+		t.Errorf("returned name = %q, want new-name", got)
+	}
+}
+
+func TestSdkUpdateNameAndTags(t *testing.T) {
+	rm, fake := newTestManager(t)
+	latest := newSnapshot(svcapitypes.SnapshotSpec{
+		Name: aws.String("old-name"),
+		Tags: tagList("a", "1", "b", "1"),
+	}, "AVAILABLE")
+	desired := newSnapshot(svcapitypes.SnapshotSpec{
+		Name: aws.String("new-name"),
+		Tags: tagList("a", "2"),
+	}, "AVAILABLE")
+
+	if _, err := rm.sdkUpdate(
+		context.Background(), desired, latest, deltaAt("Spec.Tags", "Spec.Name"),
+	); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := strings.Join(fake.calls, ","); got != "UntagResource,TagResource,UpdateSnapshot" {
+		t.Errorf("calls = %q, want UntagResource,TagResource,UpdateSnapshot", got)
+	}
+}
+
+func TestSdkUpdateNameHeldWhilePending(t *testing.T) {
+	rm, fake := newTestManager(t)
+	latest := newSnapshot(svcapitypes.SnapshotSpec{
+		Name: aws.String("old-name"),
+		Tags: tagList("a", "1", "b", "1"),
+	}, "PENDING")
+	desired := newSnapshot(svcapitypes.SnapshotSpec{
+		Name: aws.String("new-name"),
+		Tags: tagList("a", "2"),
+	}, "PENDING")
+
+	_, err := rm.sdkUpdate(
+		context.Background(), desired, latest, deltaAt("Spec.Tags", "Spec.Name"),
+	)
+	var requeue *ackrequeue.RequeueNeededAfter
+	if !errors.As(err, &requeue) {
+		t.Fatalf("error is %T, want *ackrequeue.RequeueNeededAfter: %v", err, err)
+	}
+	if !strings.Contains(err.Error(), "cannot be updated") {
+		t.Errorf("error %q is not from the updateable guard", err.Error())
+	}
+	// Tags still sync before the guard; UpdateSnapshot waits for AVAILABLE.
+	if got := strings.Join(fake.calls, ","); got != "UntagResource,TagResource" {
+		t.Errorf("calls = %q, want UntagResource,TagResource", got)
 	}
 }
 
