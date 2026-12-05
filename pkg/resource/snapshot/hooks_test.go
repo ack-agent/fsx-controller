@@ -68,8 +68,8 @@ func newSnapshot(spec svcapitypes.SnapshotSpec, lifecycle string) *resource {
 }
 
 // fakeFSx records the X-Amz-Target of every call. UpdateSnapshot is answered
-// with the old Name (as FSx does) and CreateSnapshot without VolumeId (as FSx
-// does); every other call gets `{}`.
+// with the old Name and the real VolumeId (as FSx does) and CreateSnapshot
+// without VolumeId (as FSx does); every other call gets `{}`.
 type fakeFSx struct {
 	mu    sync.Mutex
 	calls []string
@@ -84,7 +84,7 @@ func (f *fakeFSx) handler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-amz-json-1.1")
 	body := "{}"
 	if op == "UpdateSnapshot" {
-		body = `{"Snapshot":{"SnapshotId":"` + testSnapshotID + `","Name":"old-name","Lifecycle":"AVAILABLE"}}`
+		body = `{"Snapshot":{"SnapshotId":"` + testSnapshotID + `","Name":"old-name","VolumeId":"` + testVolumeID + `","Lifecycle":"AVAILABLE"}}`
 	}
 	if op == "CreateSnapshot" {
 		body = `{"Snapshot":{"SnapshotId":"` + testSnapshotID + `","Name":"snap","Lifecycle":"PENDING","ResourceARN":"` + testSnapshotARN + `"}}`
@@ -175,24 +175,26 @@ func TestSdkCreateKeepsVolumeID(t *testing.T) {
 	}
 }
 
-func TestSdkUpdateKeepsVolumeID(t *testing.T) {
+func TestSdkUpdateTakesResponseVolumeID(t *testing.T) {
 	rm, _ := newTestManager(t)
+	// A stale or wrong spec volumeID that differs from the response's
+	// (the community#3097 drift case).
 	latest := newSnapshot(svcapitypes.SnapshotSpec{
 		Name:     aws.String("old-name"),
-		VolumeID: aws.String(testVolumeID),
+		VolumeID: aws.String("fsvol-0fedcba9876543210"),
 	}, "AVAILABLE")
 	desired := newSnapshot(svcapitypes.SnapshotSpec{
 		Name:     aws.String("new-name"),
-		VolumeID: aws.String(testVolumeID),
+		VolumeID: aws.String("fsvol-0fedcba9876543210"),
 	}, "AVAILABLE")
 
 	updated, err := rm.sdkUpdate(context.Background(), desired, latest, deltaAt("Spec.Name"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	// The Update response omits VolumeId; desired's must be kept.
+	// The Update response carries the real VolumeId; the spec takes it.
 	if got := aws.ToString(updated.ko.Spec.VolumeID); got != testVolumeID {
-		t.Errorf("volumeID = %q, want %q", got, testVolumeID)
+		t.Errorf("volumeID = %q, want %q (from the UpdateSnapshot response)", got, testVolumeID)
 	}
 }
 

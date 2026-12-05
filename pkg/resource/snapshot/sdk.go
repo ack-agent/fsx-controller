@@ -407,6 +407,11 @@ func (rm *resourceManager) sdkUpdate(
 	} else {
 		ko.Status.ID = nil
 	}
+	if resp.Snapshot.VolumeId != nil {
+		ko.Spec.VolumeID = resp.Snapshot.VolumeId
+	} else {
+		ko.Spec.VolumeID = nil
+	}
 
 	rm.setStatusDefaults(ko)
 	return &resource{ko}, nil

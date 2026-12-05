@@ -578,21 +578,18 @@ resources:
       # VolumeRef only when the volume is a Volume CR; a file system's root
       # volume is not, so set volumeID directly. Known gap (community#3097):
       # the CEL rule is skipped when the old value is absent and cannot see
-      # VolumeRef changes. Such an edit is not applied and is not surfaced:
-      # UpdateSnapshot is sent with the unchanged Name and succeeds, and
-      # synced.when checks only Lifecycle, so the CR stays Synced=True on the
-      # original volume.
-      # CreateSnapshot's response omits VolumeId (verified live) and the
-      # UpdateSnapshot response is not relied on to carry it, so keep
-      # desired's on both; otherwise the generated setter nils a
+      # VolumeRef changes. Such an edit is not applied: UpdateSnapshot is sent
+      # with the unchanged Name and its response writes the real VolumeId back
+      # into the spec, so the CR stays Synced=True on the original volume.
+      # CreateSnapshot's response omits VolumeId (verified live), so keep
+      # desired's on Create; otherwise the generated setter nils a
       # directly-set volumeID and ResolveReferences fails every reconcile.
-      # Describe still fills it on adoption.
+      # The UpdateSnapshot response carries VolumeId (verified live), so the
+      # Update setter writes the real value back. Describe fills it on adoption.
       VolumeId:
         is_immutable: true
         set:
           - method: Create
-            ignore: true
-          - method: Update
             ignore: true
         references:
           resource: Volume
