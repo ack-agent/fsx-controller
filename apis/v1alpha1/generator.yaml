@@ -534,8 +534,8 @@ resources:
       # controller is generated from (added in service/fsx v1.76.0).
       sdk_read_many_post_set_output:
         template_path: hooks/snapshot/sdk_read_many_post_set_output.go.tpl
-      # Delete is async: record DELETING and hold the finalizer until Describe
-      # reports SnapshotNotFound.
+      # Delete is async: hold the finalizer until Describe reports
+      # SnapshotNotFound.
       sdk_delete_post_request:
         template_path: hooks/snapshot/sdk_delete_post_request.go.tpl
     # PENDING and CREATING requeue until AVAILABLE. FAILED is final, so a

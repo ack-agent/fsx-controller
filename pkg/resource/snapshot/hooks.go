@@ -20,8 +20,6 @@ import (
 
 	ackrequeue "github.com/aws-controllers-k8s/runtime/pkg/requeue"
 	ackrtlog "github.com/aws-controllers-k8s/runtime/pkg/runtime/log"
-	"github.com/aws/aws-sdk-go-v2/aws"
-	svcsdk "github.com/aws/aws-sdk-go-v2/service/fsx"
 	svcsdktypes "github.com/aws/aws-sdk-go-v2/service/fsx/types"
 
 	svcapitypes "github.com/aws-controllers-k8s/fsx-controller/apis/v1alpha1"
@@ -95,19 +93,4 @@ func keepDesiredTags(desired, ko *svcapitypes.Snapshot) {
 		return
 	}
 	ko.Spec.Tags = util.CopyTags(desired.Spec.Tags)
-}
-
-// setDeletingLifecycle records the lifecycle returned by DeleteSnapshot
-// (falling back to DELETING) on r, so Status shows the delete in progress.
-// Later reconciles are held by the deletable.when guard, which does not patch
-// Status, so this value stays.
-func setDeletingLifecycle(
-	r *resource,
-	resp *svcsdk.DeleteSnapshotOutput,
-) {
-	if resp != nil && resp.Lifecycle != "" {
-		r.ko.Status.Lifecycle = aws.String(string(resp.Lifecycle))
-		return
-	}
-	r.ko.Status.Lifecycle = aws.String(string(svcsdktypes.SnapshotLifecycleDeleting))
 }

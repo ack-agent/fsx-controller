@@ -280,10 +280,6 @@ func TestSdkDeleteAllowedWhileFailed(t *testing.T) {
 	if got := strings.Join(fake.calls, ","); got != "DeleteSnapshot" {
 		t.Errorf("calls = %q, want DeleteSnapshot", got)
 	}
-	// The fake returns `{}`, so the lifecycle falls back to DELETING.
-	if got := aws.ToString(r.ko.Status.Lifecycle); got != "DELETING" {
-		t.Errorf("lifecycle = %q, want DELETING", got)
-	}
 }
 
 // A lifecycle outside the old allow-list (e.g. one FSx adds later) is not
