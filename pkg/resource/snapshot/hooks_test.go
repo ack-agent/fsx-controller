@@ -237,7 +237,7 @@ func TestSdkUpdateNameHeldWhilePending(t *testing.T) {
 	if !errors.As(err, &requeue) {
 		t.Fatalf("error is %T, want *ackrequeue.RequeueNeededAfter: %v", err, err)
 	}
-	if !strings.Contains(err.Error(), "cannot be updated") {
+	if !strings.Contains(err.Error(), "waiting to update") {
 		t.Errorf("error %q is not from the updateable guard", err.Error())
 	}
 	// Tags still sync before the guard; UpdateSnapshot waits for AVAILABLE.
@@ -274,7 +274,7 @@ func TestSdkDeleteAllowedWhileFailed(t *testing.T) {
 		t.Fatalf("error is %T, want *ackrequeue.RequeueNeededAfter: %v", err, err)
 	}
 	// The requeue must come from the post-delete hook, not the deletable guard.
-	if strings.Contains(err.Error(), "cannot be deleted") {
+	if strings.Contains(err.Error(), "waiting to delete") {
 		t.Errorf("error %q is from the deletable guard", err.Error())
 	}
 	if got := strings.Join(fake.calls, ","); got != "DeleteSnapshot" {
