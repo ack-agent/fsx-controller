@@ -246,6 +246,46 @@ func TestSdkUpdateNameHeldWhilePending(t *testing.T) {
 	}
 }
 
+func TestSdkUpdateNameWhileFailed(t *testing.T) {
+	rm, fake := newTestManager(t)
+	latest := newSnapshot(svcapitypes.SnapshotSpec{
+		Name: aws.String("old-name"),
+	}, "FAILED")
+	desired := newSnapshot(svcapitypes.SnapshotSpec{
+		Name: aws.String("new-name"),
+	}, "FAILED")
+
+	// FAILED is final, so the updateable guard lets UpdateSnapshot through.
+	if _, err := rm.sdkUpdate(context.Background(), desired, latest, deltaAt("Spec.Name")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := strings.Join(fake.calls, ","); got != "UpdateSnapshot" {
+		t.Errorf("calls = %q, want UpdateSnapshot", got)
+	}
+}
+
+func TestSdkDeleteAllowedWhileFailed(t *testing.T) {
+	rm, fake := newTestManager(t)
+	r := newSnapshot(svcapitypes.SnapshotSpec{Name: aws.String("snap")}, "FAILED")
+
+	_, err := rm.sdkDelete(context.Background(), r)
+	var requeue *ackrequeue.RequeueNeededAfter
+	if !errors.As(err, &requeue) {
+		t.Fatalf("error is %T, want *ackrequeue.RequeueNeededAfter: %v", err, err)
+	}
+	// The requeue must come from the post-delete hook, not the deletable guard.
+	if strings.Contains(err.Error(), "cannot be deleted") {
+		t.Errorf("error %q is from the deletable guard", err.Error())
+	}
+	if got := strings.Join(fake.calls, ","); got != "DeleteSnapshot" {
+		t.Errorf("calls = %q, want DeleteSnapshot", got)
+	}
+	// The fake returns `{}`, so the lifecycle falls back to DELETING.
+	if got := aws.ToString(r.ko.Status.Lifecycle); got != "DELETING" {
+		t.Errorf("lifecycle = %q, want DELETING", got)
+	}
+}
+
 func TestSetTagsFromAWSSkips(t *testing.T) {
 	// No case may call ListTagsForResource (rm has no client).
 	rm := &resourceManager{}
