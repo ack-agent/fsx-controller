@@ -544,30 +544,32 @@ resources:
       when:
         - path: Status.Lifecycle
           in: [ "AVAILABLE" ]
-    # Skip a redundant DeleteSnapshot while DELETING. Allow-list of every
-    # Snapshot lifecycle except DELETING because `when` has no `not_in`.
-    # FAILED (final: FSx was unable to create the snapshot) is listed so a
-    # failed snapshot can be deleted. The FSx API documents it, but the SDK
-    # model this controller is generated from predates it (added in
-    # service/fsx v1.76.0); Status.Lifecycle is a plain string, so the guard
-    # matches it anyway. A value FSx adds later would requeue the delete
-    # until this list is updated and the controller regenerated.
+    # Skip a redundant DeleteSnapshot while DELETING: a repeat is accepted
+    # and changes nothing (verified live), so this only saves an API call.
+    # DeleteSnapshot is also accepted in PENDING, CREATING and AVAILABLE
+    # (verified live). `not_in` lets every other lifecycle through,
+    # including FAILED (final: FSx was unable to create the snapshot) and
+    # any value FSx adds later. FAILED is documented by the FSx API but
+    # absent from the SDK model this controller is generated from (added in
+    # service/fsx v1.76.0); Status.Lifecycle is a plain string, so FSx can
+    # report it anyway.
     deletable:
       when:
         - path: Status.Lifecycle
-          in: [ "AVAILABLE", "CREATING", "PENDING", "FAILED" ]
-    # FSx rejects UpdateSnapshot in PENDING (verified live: BadRequest
-    # "Unable to update the snapshot because it is in lifecycle PENDING") and
-    # DELETING; CREATING, between them on create, is held too. FAILED is
-    # allowed: it is final, so holding it would requeue forever, and there
-    # is no evidence FSx rejects UpdateSnapshot there (if it does, the
-    # BadRequest is retryable and surfaces on the CR). The
+          not_in: [ "DELETING" ]
+    # FSx rejects UpdateSnapshot in PENDING, CREATING and DELETING (verified
+    # live: BadRequest "Unable to update the snapshot because it is in
+    # lifecycle <X>") and accepts it in AVAILABLE. `not_in` lets every other
+    # lifecycle through. FAILED is final, so holding it would requeue
+    # forever. Whether FSx accepts UpdateSnapshot in FAILED is unverified;
+    # if it rejects it, the BadRequest is retryable and surfaces on the CR.
+    # A value FSx adds later is treated the same way. The
     # sdk_update_pre_build_request hook runs before this guard, so tags-only
     # edits still sync through TagResource while PENDING.
     updateable:
       when:
         - path: Status.Lifecycle
-          in: [ "AVAILABLE", "FAILED" ]
+          not_in: [ "PENDING", "CREATING", "DELETING" ]
     # No terminal_codes: BadRequest is the catch-all. It also covers
     # CreateSnapshot on a missing volume ("Unable to create a snapshot because
     # the volume was not found"), which is transient right after the parent

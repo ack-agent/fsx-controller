@@ -286,6 +286,25 @@ func TestSdkDeleteAllowedWhileFailed(t *testing.T) {
 	}
 }
 
+// A lifecycle outside the old allow-list (e.g. one FSx adds later) is not
+// held by the deletable guard: only DELETING is.
+func TestSdkDeleteAllowedInUnknownLifecycle(t *testing.T) {
+	rm, fake := newTestManager(t)
+	r := newSnapshot(svcapitypes.SnapshotSpec{Name: aws.String("snap")}, "SOME_FUTURE_STATE")
+
+	_, err := rm.sdkDelete(context.Background(), r)
+	var requeue *ackrequeue.RequeueNeededAfter
+	if !errors.As(err, &requeue) {
+		t.Fatalf("error is %T, want *ackrequeue.RequeueNeededAfter: %v", err, err)
+	}
+	if strings.Contains(err.Error(), "waiting to delete") {
+		t.Errorf("error %q is from the deletable guard", err.Error())
+	}
+	if got := strings.Join(fake.calls, ","); got != "DeleteSnapshot" {
+		t.Errorf("calls = %q, want DeleteSnapshot", got)
+	}
+}
+
 func TestSetTagsFromAWSSkips(t *testing.T) {
 	// No case may call ListTagsForResource (rm has no client).
 	rm := &resourceManager{}
