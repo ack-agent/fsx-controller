@@ -708,7 +708,7 @@ func (rm *resourceManager) sdkDelete(
 	if r.ko.Status.Lifecycle != nil {
 		if !ackutil.InStrings(*r.ko.Status.Lifecycle, []string{"AVAILABLE", "MISCONFIGURED", "FAILED", "CREATING", "UPDATING"}) {
 			return nil, ackrequeue.NeededAfter(
-				fmt.Errorf("resource is in %s state, cannot be deleted",
+				fmt.Errorf("resource is in %s state; waiting to delete (retry in 30s)",
 					*r.ko.Status.Lifecycle),
 				time.Duration(30)*time.Second,
 			)

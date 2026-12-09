@@ -4,7 +4,6 @@ ignore:
       - DataRepositoryTask
       - FileCache
       - FileSystemFromBackup
-      - Snapshot
       - VolumeFromBackup
   field_paths:
       # AdministrativeAction.TargetFileSystemValues is itself a FileSystem, so
@@ -14,6 +13,9 @@ ignore:
       # TargetVolumeValues (a Volume) and TargetSnapshotValues (a Snapshot with
       # its own AdministrativeActions). Progress reporting only.
       - Volume.AdministrativeActions
+      # Same recursion: AdministrativeAction.TargetSnapshotValues is a Snapshot.
+      # Progress reporting only.
+      - Snapshot.AdministrativeActions
       # Create input takes DNS-name strings; the output returns Alias structs
       # ({Name, Lifecycle}). Code-gen matches them by name and emits an
       # unassigned element var. `set.from` can't reach Alias.Name (a nested
@@ -495,6 +497,153 @@ resources:
           type: string
           index: 25
           priority: 1
+        - name: STATE
+          json_path: .status.lifecycle
+          type: string
+          index: 30
+  Snapshot:
+    # ClientRequestToken is an SDK idempotency token the middleware auto-fills.
+    ignore_idempotency_token: true
+    # Drop the Snapshot prefix that stutters on the kind. DescribeSnapshots'
+    # SnapshotIds input needs no rename: it matches the <Resource>Ids lookup,
+    # so the generated list request filters by Status.ID.
+    renames:
+      operations:
+        CreateSnapshot:
+          output_fields:
+            SnapshotId: ID
+        DescribeSnapshots:
+          output_fields:
+            SnapshotId: ID
+        UpdateSnapshot:
+          input_fields:
+            SnapshotId: ID
+          output_fields:
+            SnapshotId: ID
+        DeleteSnapshot:
+          input_fields:
+            SnapshotId: ID
+    hooks:
+      # Syncs tags (UpdateSnapshot has no Tags member) and skips the update
+      # call on tags-only changes. Runs before the updateable guard, so tags
+      # sync in any lifecycle.
+      sdk_update_pre_build_request:
+        template_path: hooks/snapshot/sdk_update_pre_build_request.go.tpl
+      # Reads tags via ListTagsForResource (skipped during deletion). FAILED
+      # is not made Terminal: it is absent from the SDK model this
+      # controller is generated from (added in service/fsx v1.76.0).
+      sdk_read_many_post_set_output:
+        template_path: hooks/snapshot/sdk_read_many_post_set_output.go.tpl
+      # Delete is async: hold the finalizer until Describe reports
+      # SnapshotNotFound.
+      sdk_delete_post_request:
+        template_path: hooks/snapshot/sdk_delete_post_request.go.tpl
+    # PENDING and CREATING requeue until AVAILABLE. FAILED is final, so a
+    # FAILED snapshot never reports Synced=True; delete it and recreate.
+    synced:
+      when:
+        - path: Status.Lifecycle
+          in: [ "AVAILABLE" ]
+    # Skip a redundant DeleteSnapshot while DELETING: a repeat is accepted
+    # and changes nothing (verified live), so this only saves an API call.
+    # DeleteSnapshot is also accepted in PENDING, CREATING and AVAILABLE
+    # (verified live). `not_in` lets every other lifecycle through,
+    # including FAILED (final: FSx was unable to create the snapshot) and
+    # any value FSx adds later. FAILED is documented by the FSx API but
+    # absent from the SDK model this controller is generated from (added in
+    # service/fsx v1.76.0); Status.Lifecycle is a plain string, so FSx can
+    # report it anyway.
+    deletable:
+      when:
+        - path: Status.Lifecycle
+          not_in: [ "DELETING" ]
+    # FSx rejects UpdateSnapshot in PENDING, CREATING and DELETING (verified
+    # live: BadRequest "Unable to update the snapshot because it is in
+    # lifecycle <X>") and accepts it in AVAILABLE. `not_in` lets every other
+    # lifecycle through. FAILED is final, so holding it would requeue
+    # forever. Whether FSx accepts UpdateSnapshot in FAILED is unverified;
+    # if it rejects it, the BadRequest is retryable and surfaces on the CR.
+    # A value FSx adds later is treated the same way. The
+    # sdk_update_pre_build_request hook runs before this guard, so tags-only
+    # edits still sync through TagResource while PENDING.
+    updateable:
+      when:
+        - path: Status.Lifecycle
+          not_in: [ "PENDING", "CREATING", "DELETING" ]
+    # No terminal_codes: BadRequest is the catch-all. It also covers
+    # CreateSnapshot on a missing volume ("Unable to create a snapshot because
+    # the volume was not found"), which is transient right after the parent
+    # volume is created and is fixed only through the immutable VolumeId.
+    # ServiceLimitExceeded is external; IncompatibleParameterError is an
+    # idempotency-token clash the SDK clears next reconcile.
+    exceptions:
+      errors:
+        404:
+          code: SnapshotNotFound
+    fields:
+      # Only `ARN`/`SnapshotARN` are auto-detected; syncTags reads the ARN from
+      # Status.ACKResourceMetadata.ARN.
+      ResourceARN:
+        is_arn: true
+      # Absent from UpdateSnapshotInput -- create-only. Resolves through
+      # VolumeRef only when the volume is a Volume CR; a file system's root
+      # volume is not, so set volumeID directly. Known gap (community#3097):
+      # the CEL rule is skipped when the old value is absent and cannot see
+      # VolumeRef changes. Such an edit is not applied. A retargeted volumeRef
+      # is not surfaced: the resolved ID is cleared before the patch, so the
+      # CR stays Synced=True. A switch to a different direct volumeID is
+      # surfaced: the Update response's real VolumeId fails the CEL rule on
+      # the controller's patch, so the CR reports Synced=Unknown with "Value
+      # is immutable once set" and UpdateSnapshot is retried with backoff.
+      # CreateSnapshot's response omits VolumeId (verified live), so keep
+      # desired's on Create; otherwise the generated setter nils a
+      # directly-set volumeID and ResolveReferences fails every reconcile.
+      # The UpdateSnapshot response carries VolumeId (verified live), so the
+      # Update setter writes the real value back; this persists only for a
+      # direct volumeID whose value did not change. Describe fills it on
+      # adoption.
+      VolumeId:
+        is_immutable: true
+        set:
+          - method: Create
+            ignore: true
+        references:
+          resource: Volume
+          path: Status.ID
+      # Tags are synced via TagResource/UntagResource; keep desired's.
+      Tags:
+        set:
+          - method: Update
+            ignore: true
+      # UpdateSnapshot runs as an async SNAPSHOT_UPDATE action and its response
+      # returns the old Name (verified live), so keep desired's. Describe also
+      # reports the old Name for ~25s while Lifecycle stays AVAILABLE; a
+      # reconcile in that window resends UpdateSnapshot, which fails with a
+      # retryable BadRequest ("existing pending actions for the snapshot") and
+      # converges once Describe reports the new Name. Because synced.when
+      # checks only Lifecycle, Synced=True can be reported before Describe
+      # shows the new Name (~15s observed live).
+      Name:
+        set:
+          - method: Update
+            ignore: true
+    print:
+      add_age_column: true
+      add_synced_column: true
+      order_by: index
+      additional_columns:
+        - name: ID
+          json_path: .status.id
+          type: string
+          index: 10
+        - name: VOLUME
+          json_path: .spec.volumeID
+          type: string
+          index: 15
+        - name: NAME
+          json_path: .spec.name
+          type: string
+          index: 20
         - name: STATE
           json_path: .status.lifecycle
           type: string

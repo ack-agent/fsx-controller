@@ -1,0 +1,15 @@
+apiVersion: fsx.services.k8s.aws/v1alpha1
+kind: Snapshot
+metadata:
+  name: $SNAPSHOT_CR_NAME
+spec:
+  name: $SNAPSHOT_NAME
+  # Exercises the reference to a Volume CR.
+  volumeRef:
+    from:
+      name: $VOLUME_CR_NAME
+  tags:
+    - key: $TAG_KEY
+      value: $TAG_VALUE
+    - key: $SECOND_TAG_KEY
+      value: $SECOND_TAG_VALUE

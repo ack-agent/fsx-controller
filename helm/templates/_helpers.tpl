@@ -87,6 +87,7 @@ rules:
   - backups
   - datarepositoryassociations
   - filesystems
+  - snapshots
   - storagevirtualmachines
   - volumes
   verbs:
@@ -103,6 +104,7 @@ rules:
   - backups/status
   - datarepositoryassociations/status
   - filesystems/status
+  - snapshots/status
   - storagevirtualmachines/status
   - volumes/status
   verbs:

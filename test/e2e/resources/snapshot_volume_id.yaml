@@ -1,0 +1,8 @@
+apiVersion: fsx.services.k8s.aws/v1alpha1
+kind: Snapshot
+metadata:
+  name: $SNAPSHOT_CR_NAME
+spec:
+  name: $SNAPSHOT_NAME
+  # The file system's root volume is not a CR, so its ID is set directly.
+  volumeID: $VOLUME_ID
