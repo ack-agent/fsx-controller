@@ -1,6 +1,14 @@
+# CreateAndAttachS3AccessPoint / DetachAndDeleteS3AccessPoint would otherwise
+# be inferred as resources AndAttachS3AccessPoint / AndDeleteS3AccessPoint.
+operations:
+  CreateAndAttachS3AccessPoint:
+    operation_type: Create
+    resource_name: S3AccessPointAttachment
+  DetachAndDeleteS3AccessPoint:
+    operation_type: Delete
+    resource_name: S3AccessPointAttachment
 ignore:
   resource_names:
-      - AndAttachS3AccessPoint
       - DataRepositoryTask
       - FileCache
       - FileSystemFromBackup
@@ -497,6 +505,126 @@ resources:
           type: string
           index: 25
           priority: 1
+        - name: STATE
+          json_path: .status.lifecycle
+          type: string
+          index: 30
+  S3AccessPointAttachment:
+    # ClientRequestToken is an SDK idempotency token the middleware auto-fills.
+    ignore_idempotency_token: true
+    # No Tags input on CreateAndAttachS3AccessPoint, and the attachment has no
+    # FSx ARN to pass to TagResource (S3AccessPoint.ResourceARN belongs to the
+    # S3 access point).
+    tags:
+      ignore: true
+    # The Create input S3AccessPoint (Policy + VpcConfiguration) and the
+    # output S3AccessPoint (ResourceARN + Alias + VpcConfiguration) share a
+    # name but not a shape. Renaming the input keeps the write-only Policy in
+    # Spec and lets Describe's S3AccessPoint land in Status.
+    renames:
+      operations:
+        CreateAndAttachS3AccessPoint:
+          input_fields:
+            S3AccessPoint: S3AccessPointConfiguration
+    hooks:
+      # FAILED is final (delete and recreate); surface it as Terminal.
+      # MISCONFIGURED stays retryable, as for DRA, SVM and Volume.
+      sdk_read_many_post_set_output:
+        template_path: hooks/s_3_access_point_attachment/sdk_read_many_post_set_output.go.tpl
+      # Delete is async: record DELETING and hold the finalizer until Describe
+      # reports S3AccessPointAttachmentNotFound.
+      sdk_delete_post_request:
+        template_path: hooks/s_3_access_point_attachment/sdk_delete_post_request.go.tpl
+    # CREATING requeues until AVAILABLE.
+    synced:
+      when:
+        - path: Status.Lifecycle
+          in: [ "AVAILABLE" ]
+    # Skip a redundant DetachAndDeleteS3AccessPoint while one is in flight;
+    # every other lifecycle (including FAILED) may be deleted.
+    deletable:
+      when:
+        - path: Status.Lifecycle
+          not_in: [ "DELETING" ]
+    # No terminal_codes: BadRequest is the catch-all; VolumeNotFound and
+    # UnsupportedOperation are transient or fixed only through the immutable
+    # VolumeId or the file system's state; TooManyAccessPoints is external;
+    # IncompatibleParameterError is an idempotency-token clash the SDK clears
+    # next reconcile. AccessPointAlreadyOwnedByYou stays retryable: Name is
+    # immutable and an earlier attachment may still be DELETING.
+    exceptions:
+      errors:
+        404:
+          code: S3AccessPointAttachmentNotFound
+    # There is no update API, so every Spec field is create-only; any delta
+    # goes Terminal NotImplemented. Known gap (community#3097): the CEL rule
+    # is skipped when the old value is absent and cannot see *Ref changes.
+    fields:
+      Name:
+        is_immutable: true
+      # The model doc says "Only OpenZFS is supported", but the enum also
+      # includes ONTAP. Without go_tag the Go-keyword escape would serialize
+      # this as `type_`.
+      Type:
+        is_immutable: true
+        go_tag: json:"type,omitempty"
+      OntapConfiguration:
+        is_immutable: true
+      OntapConfiguration.VolumeId:
+        references:
+          resource: Volume
+          path: Status.ID
+      OntapConfiguration.FileSystemIdentity.Type:
+        go_tag: json:"type,omitempty"
+      # VolumeRef resolves only when the volume is a Volume CR; a file
+      # system's root volume is not, so set volumeID directly.
+      OpenZFSConfiguration:
+        is_immutable: true
+      OpenZFSConfiguration.VolumeId:
+        references:
+          resource: Volume
+          path: Status.ID
+      OpenZFSConfiguration.FileSystemIdentity.Type:
+        go_tag: json:"type,omitempty"
+      # Policy is write-only (Describe never returns it), so out-of-band
+      # policy edits are not detected. The rename also makes the Create
+      # output's S3AccessPoint resolve to this field; ignore it so the
+      # setter does not wipe Policy. Never set from any output, so a late
+      # addition or change is not compared (community#3097). The CEL
+      # immutability rule is the only guard: on API servers without CEL CRD
+      # validation (before Kubernetes 1.25) a spec edit is accepted and
+      # silently ignored, while edits to the other create-only members make
+      # the CR Terminal (NotImplemented, no AWS call).
+      S3AccessPointConfiguration:
+        is_immutable: true
+        set:
+          - method: Create
+            ignore: true
+      S3AccessPointConfiguration.VpcConfiguration.VpcId:
+        references:
+          resource: VPC
+          service_name: ec2
+          path: Status.VPCID
+      # Alias, ResourceARN and VpcConfiguration of the S3 access point, filled
+      # on every read (not from the Create response; see the rename above).
+      S3AccessPoint:
+        is_read_only: true
+        from:
+          operation: DescribeS3AccessPointAttachments
+          path: S3AccessPointAttachments.S3AccessPoint
+    print:
+      add_age_column: true
+      add_synced_column: true
+      order_by: index
+      additional_columns:
+        - name: TYPE
+          json_path: .spec.type
+          type: string
+          index: 10
+        - name: ALIAS
+          json_path: .status.s3AccessPoint.alias
+          type: string
+          index: 20
         - name: STATE
           json_path: .status.lifecycle
           type: string

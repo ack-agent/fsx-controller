@@ -153,6 +153,7 @@ reconcile:
     - Backup
     - DataRepositoryAssociation
     - FileSystem
+    - S3AccessPointAttachment
     - Snapshot
     - StorageVirtualMachine
     - Volume

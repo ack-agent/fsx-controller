@@ -466,3 +466,25 @@ class SnapshotValidator(FSxResourceValidator):
     # own Tags, which test_snapshot only logs.
     get_described_tags = FSxResourceValidator.get_tags
     get_tags = FSxResourceValidator.list_tags
+
+
+# Not-found codes S3AccessPointAttachmentValidator maps to None.
+S3_ACCESS_POINT_ATTACHMENT_NOT_FOUND_ERROR_CODES = frozenset(
+    ("S3AccessPointAttachmentNotFound",)
+)
+
+
+class S3AccessPointAttachmentValidator(FSxResourceValidator):
+    """Keyed by attachment Name: the attachment has no FSx ID or ARN."""
+
+    def __init__(self, fsx_client):
+        super().__init__(
+            fsx_client,
+            describe=lambda n: fsx_client.describe_s3_access_point_attachments(
+                Names=[n],
+            ).get("S3AccessPointAttachments", []),
+            not_found_error_codes=S3_ACCESS_POINT_ATTACHMENT_NOT_FOUND_ERROR_CODES,
+            label="S3 access point attachment",
+            gone_wait_periods=40,
+            gone_period_length=15,
+        )

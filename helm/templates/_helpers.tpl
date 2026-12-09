@@ -78,6 +78,8 @@ rules:
   - securitygroups/status
   - subnets
   - subnets/status
+  - vpcs
+  - vpcs/status
   verbs:
   - get
   - list
@@ -87,6 +89,7 @@ rules:
   - backups
   - datarepositoryassociations
   - filesystems
+  - s3accesspointattachments
   - snapshots
   - storagevirtualmachines
   - volumes
@@ -104,6 +107,7 @@ rules:
   - backups/status
   - datarepositoryassociations/status
   - filesystems/status
+  - s3accesspointattachments/status
   - snapshots/status
   - storagevirtualmachines/status
   - volumes/status

@@ -1,0 +1,22 @@
+apiVersion: fsx.services.k8s.aws/v1alpha1
+kind: S3AccessPointAttachment
+metadata:
+  name: $ATTACHMENT_CR_NAME
+spec:
+  name: $ATTACHMENT_NAME
+  type: ONTAP
+  ontapConfiguration:
+    # Resolved through the Volume CR; the resolved ID is not persisted.
+    volumeRef:
+      from:
+        name: $VOLUME_CR_NAME
+    fileSystemIdentity:
+      type: UNIX
+      unixUser:
+        name: root
+  s3AccessPointConfiguration:
+    # Write-only: Describe never returns it, so the test checks it is kept in
+    # the spec and reads it back through S3 Control.
+    policy: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::$AWS_ACCOUNT_ID:root"},"Action":"s3:GetObject","Resource":"arn:aws:s3:$AWS_REGION:$AWS_ACCOUNT_ID:accesspoint/$ATTACHMENT_NAME/object/*"}]}'
+    vpcConfiguration:
+      vpcID: $VPC_ID

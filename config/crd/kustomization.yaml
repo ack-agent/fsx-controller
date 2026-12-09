@@ -5,6 +5,7 @@ resources:
   - bases/fsx.services.k8s.aws_backups.yaml
   - bases/fsx.services.k8s.aws_datarepositoryassociations.yaml
   - bases/fsx.services.k8s.aws_filesystems.yaml
+  - bases/fsx.services.k8s.aws_s3accesspointattachments.yaml
   - bases/fsx.services.k8s.aws_snapshots.yaml
   - bases/fsx.services.k8s.aws_storagevirtualmachines.yaml
   - bases/fsx.services.k8s.aws_volumes.yaml

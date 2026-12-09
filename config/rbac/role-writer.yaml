@@ -12,6 +12,7 @@ rules:
   - backups
   - datarepositoryassociations
   - filesystems
+  - s3accesspointattachments
   - snapshots
   - storagevirtualmachines
   - volumes
@@ -29,6 +30,7 @@ rules:
   - backups
   - datarepositoryassociations
   - filesystems
+  - s3accesspointattachments
   - snapshots
   - storagevirtualmachines
   - volumes

@@ -1,0 +1,365 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.19.0
+  name: s3accesspointattachments.fsx.services.k8s.aws
+spec:
+  group: fsx.services.k8s.aws
+  names:
+    kind: S3AccessPointAttachment
+    listKind: S3AccessPointAttachmentList
+    plural: s3accesspointattachments
+    singular: s3accesspointattachment
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.type
+      name: TYPE
+      type: string
+    - jsonPath: .status.s3AccessPoint.alias
+      name: ALIAS
+      type: string
+    - jsonPath: .status.lifecycle
+      name: STATE
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="ACK.ResourceSynced")].status
+      name: Synced
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: S3AccessPointAttachment is the Schema for the S3AccessPointAttachments
+          API
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              S3AccessPointAttachmentSpec defines the desired state of S3AccessPointAttachment.
+
+              An S3 access point attached to an Amazon FSx volume.
+            properties:
+              name:
+                description: |-
+                  The name you want to assign to this S3 access point.
+
+                  Regex Pattern: `^(?=[a-z0-9])[a-z0-9-]{1,48}[a-z0-9]$`
+                type: string
+                x-kubernetes-validations:
+                - message: Value is immutable once set
+                  rule: self == oldSelf
+              ontapConfiguration:
+                description: |-
+                  Specifies the FSx for ONTAP volume that the S3 access point will be attached
+                  to, and the file system user identity.
+                properties:
+                  fileSystemIdentity:
+                    description: |-
+                      Specifies the file system user identity that will be used for authorizing
+                      all file access requests that are made using the S3 access point. The identity
+                      can be either a UNIX user or a Windows user.
+                    properties:
+                      type:
+                        type: string
+                      unixUser:
+                        description: |-
+                          The FSx for ONTAP UNIX file system user that is used for authorizing all
+                          file access requests that are made using the S3 access point.
+                        properties:
+                          name:
+                            type: string
+                        type: object
+                      windowsUser:
+                        description: |-
+                          The FSx for ONTAP Windows file system user that is used for authorizing all
+                          file access requests that are made using the S3 access point.
+                        properties:
+                          name:
+                            type: string
+                        type: object
+                    type: object
+                  volumeID:
+                    type: string
+                  volumeRef:
+                    description: Reference field for VolumeID
+                    properties:
+                      from:
+                        description: |-
+                          AWSResourceReference provides all the values necessary to reference another
+                          k8s resource for finding the identifier(Id/ARN/Name)
+                        properties:
+                          name:
+                            type: string
+                          namespace:
+                            type: string
+                        type: object
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: Value is immutable once set
+                  rule: self == oldSelf
+              openZFSConfiguration:
+                description: |-
+                  Specifies the configuration to use when creating and attaching an S3 access
+                  point to an FSx for OpenZFS volume.
+                properties:
+                  fileSystemIdentity:
+                    description: |-
+                      Specifies the file system user identity that will be used for authorizing
+                      all file access requests that are made using the S3 access point.
+                    properties:
+                      posixUser:
+                        description: |-
+                          The FSx for OpenZFS file system user that is used for authorizing all file
+                          access requests that are made using the S3 access point.
+                        properties:
+                          gid:
+                            format: int64
+                            type: integer
+                          secondaryGIDs:
+                            items:
+                              format: int64
+                              type: integer
+                            type: array
+                          uid:
+                            format: int64
+                            type: integer
+                        type: object
+                      type:
+                        type: string
+                    type: object
+                  volumeID:
+                    type: string
+                  volumeRef:
+                    description: Reference field for VolumeID
+                    properties:
+                      from:
+                        description: |-
+                          AWSResourceReference provides all the values necessary to reference another
+                          k8s resource for finding the identifier(Id/ARN/Name)
+                        properties:
+                          name:
+                            type: string
+                          namespace:
+                            type: string
+                        type: object
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: Value is immutable once set
+                  rule: self == oldSelf
+              s3AccessPointConfiguration:
+                description: |-
+                  Specifies the virtual private cloud (VPC) configuration if you're creating
+                  an access point that is restricted to a VPC. For more information, see Creating
+                  access points restricted to a virtual private cloud (https://docs.aws.amazon.com/fsx/latest/OpenZFSGuide/access-points-vpc.html).
+                properties:
+                  policy:
+                    type: string
+                  vpcConfiguration:
+                    description: |-
+                      If included, Amazon S3 restricts access to this access point to requests
+                      from the specified virtual private cloud (VPC).
+                    properties:
+                      vpcID:
+                        description: |-
+                          The ID of your virtual private cloud (VPC). For more information, see VPC
+                          and subnets (https://docs.aws.amazon.com/AmazonVPC/latest/UserGuide/VPC_Subnets.html)
+                          in the Amazon VPC User Guide.
+                        type: string
+                      vpcRef:
+                        description: Reference field for VPCID
+                        properties:
+                          from:
+                            description: |-
+                              AWSResourceReference provides all the values necessary to reference another
+                              k8s resource for finding the identifier(Id/ARN/Name)
+                            properties:
+                              name:
+                                type: string
+                              namespace:
+                                type: string
+                            type: object
+                        type: object
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: Value is immutable once set
+                  rule: self == oldSelf
+              type:
+                description: The type of S3 access point you want to create. Only
+                  OpenZFS is supported.
+                type: string
+                x-kubernetes-validations:
+                - message: Value is immutable once set
+                  rule: self == oldSelf
+            required:
+            - name
+            - type
+            type: object
+          status:
+            description: S3AccessPointAttachmentStatus defines the observed state
+              of S3AccessPointAttachment
+            properties:
+              ackResourceMetadata:
+                description: |-
+                  All CRs managed by ACK have a common `Status.ACKResourceMetadata` member
+                  that is used to contain resource sync state, account ownership,
+                  constructed ARN for the resource
+                properties:
+                  arn:
+                    description: |-
+                      ARN is the Amazon Resource Name for the resource. This is a
+                      globally-unique identifier and is set only by the ACK service controller
+                      once the controller has orchestrated the creation of the resource OR
+                      when it has verified that an "adopted" resource (a resource where the
+                      ARN annotation was set by the Kubernetes user on the CR) exists and
+                      matches the supplied CR's Spec field values.
+                      https://github.com/aws/aws-controllers-k8s/issues/270
+                    type: string
+                  ownerAccountID:
+                    description: |-
+                      OwnerAccountID is the AWS Account ID of the account that owns the
+                      backend AWS service API resource.
+                    type: string
+                  partition:
+                    description: Partition is the AWS partition in which the resource
+                      exists or will exist
+                    type: string
+                  region:
+                    description: Region is the AWS region in which the resource exists
+                      or will exist.
+                    type: string
+                required:
+                - ownerAccountID
+                - region
+                type: object
+              conditions:
+                description: |-
+                  All CRs managed by ACK have a common `Status.Conditions` member that
+                  contains a collection of `ackv1alpha1.Condition` objects that describe
+                  the various terminal states of the CR and its backend AWS service API
+                  resource
+                items:
+                  description: |-
+                    Condition is the common struct used by all CRDs managed by ACK service
+                    controllers to indicate terminal states  of the CR and its backend AWS
+                    service API resource
+                  properties:
+                    lastTransitionTime:
+                      description: Last time the condition transitioned from one status
+                        to another.
+                      format: date-time
+                      type: string
+                    message:
+                      description: A human readable message indicating details about
+                        the transition.
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration
+                        is 9, the condition is out of date with respect to the current state of the instance.
+                      format: int64
+                      type: integer
+                    reason:
+                      description: The reason for the condition's last transition.
+                      type: string
+                    status:
+                      description: Status of the condition, one of True, False, Unknown.
+                      type: string
+                    type:
+                      description: Type is the type of the Condition
+                      type: string
+                  required:
+                  - status
+                  - type
+                  type: object
+                type: array
+              creationTime:
+                format: date-time
+                type: string
+              lifecycle:
+                description: |-
+                  The lifecycle status of the S3 access point attachment. The lifecycle can
+                  have the following values:
+
+                     * AVAILABLE - the S3 access point attachment is available for use
+
+                     * CREATING - Amazon FSx is creating the S3 access point and attachment
+
+                     * DELETING - Amazon FSx is deleting the S3 access point and attachment
+
+                     * FAILED - The S3 access point attachment is in a failed state. Delete
+                     and detach the S3 access point attachment, and create a new one.
+
+                     * UPDATING - Amazon FSx is updating the S3 access point attachment
+                type: string
+              lifecycleTransitionReason:
+                description: Describes why a resource lifecycle state changed.
+                properties:
+                  message:
+                    description: A detailed error message.
+                    type: string
+                type: object
+              s3AccessPoint:
+                description: The S3 access point configuration of the S3 access point
+                  attachment.
+                properties:
+                  alias:
+                    type: string
+                  resourceARN:
+                    type: string
+                  vpcConfiguration:
+                    description: |-
+                      If included, Amazon S3 restricts access to this access point to requests
+                      from the specified virtual private cloud (VPC).
+                    properties:
+                      vpcID:
+                        description: |-
+                          The ID of your virtual private cloud (VPC). For more information, see VPC
+                          and subnets (https://docs.aws.amazon.com/AmazonVPC/latest/UserGuide/VPC_Subnets.html)
+                          in the Amazon VPC User Guide.
+                        type: string
+                      vpcRef:
+                        description: Reference field for VPCID
+                        properties:
+                          from:
+                            description: |-
+                              AWSResourceReference provides all the values necessary to reference another
+                              k8s resource for finding the identifier(Id/ARN/Name)
+                            properties:
+                              name:
+                                type: string
+                              namespace:
+                                type: string
+                            type: object
+                        type: object
+                    type: object
+                type: object
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

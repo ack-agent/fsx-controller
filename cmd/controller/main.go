@@ -47,6 +47,7 @@ import (
 	_ "github.com/aws-controllers-k8s/fsx-controller/pkg/resource/backup"
 	_ "github.com/aws-controllers-k8s/fsx-controller/pkg/resource/data_repository_association"
 	_ "github.com/aws-controllers-k8s/fsx-controller/pkg/resource/file_system"
+	_ "github.com/aws-controllers-k8s/fsx-controller/pkg/resource/s_3_access_point_attachment"
 	_ "github.com/aws-controllers-k8s/fsx-controller/pkg/resource/snapshot"
 	_ "github.com/aws-controllers-k8s/fsx-controller/pkg/resource/storage_virtual_machine"
 	_ "github.com/aws-controllers-k8s/fsx-controller/pkg/resource/volume"

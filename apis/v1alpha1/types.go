@@ -212,13 +212,33 @@ type CreateAggregateConfiguration struct {
 // Specifies the FSx for ONTAP volume that the S3 access point will be attached
 // to, and the file system user identity.
 type CreateAndAttachS3AccessPointOntapConfiguration struct {
-	VolumeID *string `json:"volumeID,omitempty"`
+	// Specifies the file system user identity that will be used for authorizing
+	// all file access requests that are made using the S3 access point. The identity
+	// can be either a UNIX user or a Windows user.
+	FileSystemIdentity *OntapFileSystemIdentity `json:"fileSystemIdentity,omitempty"`
+	VolumeID           *string                  `json:"volumeID,omitempty"`
+	// Reference field for VolumeID
+	VolumeRef *ackv1alpha1.AWSResourceReferenceWrapper `json:"volumeRef,omitempty"`
 }
 
 // Specifies the FSx for OpenZFS volume that the S3 access point will be attached
 // to, and the file system user identity.
 type CreateAndAttachS3AccessPointOpenZFSConfiguration struct {
-	VolumeID *string `json:"volumeID,omitempty"`
+	// Specifies the file system user identity that will be used for authorizing
+	// all file access requests that are made using the S3 access point.
+	FileSystemIdentity *OpenZFSFileSystemIdentity `json:"fileSystemIdentity,omitempty"`
+	VolumeID           *string                    `json:"volumeID,omitempty"`
+	// Reference field for VolumeID
+	VolumeRef *ackv1alpha1.AWSResourceReferenceWrapper `json:"volumeRef,omitempty"`
+}
+
+// Used to create an S3 access point that accepts requests only from a virtual
+// private cloud (VPC) to restrict data access to a private network.
+type CreateAndAttachS3AccessPointS3Configuration struct {
+	Policy *string `json:"policy,omitempty"`
+	// If included, Amazon S3 restricts access to this access point to requests
+	// from the specified virtual private cloud (VPC).
+	VPCConfiguration *S3AccessPointVPCConfiguration `json:"vpcConfiguration,omitempty"`
 }
 
 // The Amazon File Cache configuration for the cache that you are creating.
@@ -1190,6 +1210,25 @@ type OntapFileSystemConfiguration struct {
 	WeeklyMaintenanceStartTime *string `json:"weeklyMaintenanceStartTime,omitempty"`
 }
 
+// Specifies the file system user identity that will be used for authorizing
+// all file access requests that are made using the S3 access point. The identity
+// can be either a UNIX user or a Windows user.
+type OntapFileSystemIdentity struct {
+	Type *string `json:"type,omitempty"`
+	// The FSx for ONTAP UNIX file system user that is used for authorizing all
+	// file access requests that are made using the S3 access point.
+	UnixUser *OntapUnixFileSystemUser `json:"unixUser,omitempty"`
+	// The FSx for ONTAP Windows file system user that is used for authorizing all
+	// file access requests that are made using the S3 access point.
+	WindowsUser *OntapWindowsFileSystemUser `json:"windowsUser,omitempty"`
+}
+
+// The FSx for ONTAP UNIX file system user that is used for authorizing all
+// file access requests that are made using the S3 access point.
+type OntapUnixFileSystemUser struct {
+	Name *string `json:"name,omitempty"`
+}
+
 // The configuration of an Amazon FSx for NetApp ONTAP volume.
 type OntapVolumeConfiguration struct {
 	// Used to specify configuration options for a volume’s storage aggregate
@@ -1229,6 +1268,12 @@ type OntapVolumeConfiguration struct {
 	TieringPolicy *TieringPolicy `json:"tieringPolicy,omitempty"`
 	UUID          *string        `json:"uuid,omitempty"`
 	VolumeStyle   *string        `json:"volumeStyle,omitempty"`
+}
+
+// The FSx for ONTAP Windows file system user that is used for authorizing all
+// file access requests that are made using the S3 access point.
+type OntapWindowsFileSystemUser struct {
+	Name *string `json:"name,omitempty"`
 }
 
 // Specifies who can mount an OpenZFS file system and the options available
@@ -1292,6 +1337,15 @@ type OpenZFSFileSystemConfiguration struct {
 	WeeklyMaintenanceStartTime *string `json:"weeklyMaintenanceStartTime,omitempty"`
 }
 
+// Specifies the file system user identity that will be used for authorizing
+// all file access requests that are made using the S3 access point.
+type OpenZFSFileSystemIdentity struct {
+	// The FSx for OpenZFS file system user that is used for authorizing all file
+	// access requests that are made using the S3 access point.
+	PosixUser *OpenZFSPosixFileSystemUser `json:"posixUser,omitempty"`
+	Type      *string                     `json:"type,omitempty"`
+}
+
 // The Network File System (NFS) configurations for mounting an Amazon FSx for
 // OpenZFS file system.
 type OpenZFSNfsExport struct {
@@ -1308,6 +1362,14 @@ type OpenZFSOriginSnapshotConfiguration struct {
 	// see Amazon Resource Names (ARNs) (https://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html)
 	// in the Amazon Web Services General Reference.
 	SnapshotARN *string `json:"snapshotARN,omitempty"`
+}
+
+// The FSx for OpenZFS file system user that is used for authorizing all file
+// access requests that are made using the S3 access point.
+type OpenZFSPosixFileSystemUser struct {
+	GID           *int64   `json:"gid,omitempty"`
+	SecondaryGIDs []*int64 `json:"secondaryGIDs,omitempty"`
+	UID           *int64   `json:"uid,omitempty"`
 }
 
 // The configuration for the optional provisioned SSD read cache on Amazon FSx
@@ -1369,28 +1431,57 @@ type RetentionPeriod struct {
 
 // Describes the S3 access point configuration of the S3 access point attachment.
 type S3AccessPoint struct {
+	Alias       *string `json:"alias,omitempty"`
 	ResourceARN *string `json:"resourceARN,omitempty"`
+	// If included, Amazon S3 restricts access to this access point to requests
+	// from the specified virtual private cloud (VPC).
+	VPCConfiguration *S3AccessPointVPCConfiguration `json:"vpcConfiguration,omitempty"`
 }
 
 // An S3 access point attached to an Amazon FSx volume.
-type S3AccessPointAttachment struct {
+type S3AccessPointAttachment_SDK struct {
 	// The time that the resource was created, in seconds (since 1970-01-01T00:00:00Z),
 	// also known as Unix time.
 	CreationTime *metav1.Time `json:"creationTime,omitempty"`
+	Lifecycle    *string      `json:"lifecycle,omitempty"`
 	// Describes why a resource lifecycle state changed.
 	LifecycleTransitionReason *LifecycleTransitionReason `json:"lifecycleTransitionReason,omitempty"`
+	Name                      *string                    `json:"name,omitempty"`
+	// Describes the FSx for ONTAP attachment configuration of an S3 access point
+	// attachment.
+	OntapConfiguration *S3AccessPointOntapConfiguration `json:"ontapConfiguration,omitempty"`
+	// Describes the FSx for OpenZFS attachment configuration of an S3 access point
+	// attachment.
+	OpenZFSConfiguration *S3AccessPointOpenZFSConfiguration `json:"openZFSConfiguration,omitempty"`
+	// Describes the S3 access point configuration of the S3 access point attachment.
+	S3AccessPoint *S3AccessPoint `json:"s3AccessPoint,omitempty"`
+	Type          *string        `json:"type_,omitempty"`
+}
+
+// A set of Name and Values pairs used to view a select set of S3 access point
+// attachments.
+type S3AccessPointAttachmentsFilter struct {
+	Name   *string   `json:"name,omitempty"`
+	Values []*string `json:"values,omitempty"`
 }
 
 // Describes the FSx for ONTAP attachment configuration of an S3 access point
 // attachment.
 type S3AccessPointOntapConfiguration struct {
-	VolumeID *string `json:"volumeID,omitempty"`
+	// Specifies the file system user identity that will be used for authorizing
+	// all file access requests that are made using the S3 access point. The identity
+	// can be either a UNIX user or a Windows user.
+	FileSystemIdentity *OntapFileSystemIdentity `json:"fileSystemIdentity,omitempty"`
+	VolumeID           *string                  `json:"volumeID,omitempty"`
 }
 
 // Describes the FSx for OpenZFS attachment configuration of an S3 access point
 // attachment.
 type S3AccessPointOpenZFSConfiguration struct {
-	VolumeID *string `json:"volumeID,omitempty"`
+	// Specifies the file system user identity that will be used for authorizing
+	// all file access requests that are made using the S3 access point.
+	FileSystemIdentity *OpenZFSFileSystemIdentity `json:"fileSystemIdentity,omitempty"`
+	VolumeID           *string                    `json:"volumeID,omitempty"`
 }
 
 // If included, Amazon S3 restricts access to this access point to requests
@@ -1400,6 +1491,8 @@ type S3AccessPointVPCConfiguration struct {
 	// and subnets (https://docs.aws.amazon.com/AmazonVPC/latest/UserGuide/VPC_Subnets.html)
 	// in the Amazon VPC User Guide.
 	VPCID *string `json:"vpcID,omitempty"`
+	// Reference field for VPCID
+	VPCRef *ackv1alpha1.AWSResourceReferenceWrapper `json:"vpcRef,omitempty"`
 }
 
 // The configuration for an Amazon S3 data repository linked to an Amazon FSx
