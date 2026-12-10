@@ -23,7 +23,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	ec2apitypes "github.com/aws-controllers-k8s/ec2-controller/apis/v1alpha1"
 	ackv1alpha1 "github.com/aws-controllers-k8s/runtime/apis/core/v1alpha1"
 	ackerr "github.com/aws-controllers-k8s/runtime/pkg/errors"
 	ackrt "github.com/aws-controllers-k8s/runtime/pkg/runtime"
@@ -31,9 +30,6 @@ import (
 
 	svcapitypes "github.com/aws-controllers-k8s/fsx-controller/apis/v1alpha1"
 )
-
-// +kubebuilder:rbac:groups=ec2.services.k8s.aws,resources=vpcs,verbs=get;list
-// +kubebuilder:rbac:groups=ec2.services.k8s.aws,resources=vpcs/status,verbs=get;list
 
 // ClearResolvedReferences removes any reference values that were made
 // concrete in the spec. It returns a copy of the input AWSResource which
@@ -51,14 +47,6 @@ func (rm *resourceManager) ClearResolvedReferences(res acktypes.AWSResource) ack
 	if ko.Spec.OpenZFSConfiguration != nil {
 		if ko.Spec.OpenZFSConfiguration.VolumeRef != nil {
 			ko.Spec.OpenZFSConfiguration.VolumeID = nil
-		}
-	}
-
-	if ko.Spec.S3AccessPointConfiguration != nil {
-		if ko.Spec.S3AccessPointConfiguration.VPCConfiguration != nil {
-			if ko.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCRef != nil {
-				ko.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCID = nil
-			}
 		}
 	}
 
@@ -113,21 +101,6 @@ func (rm *resourceManager) EnsureReferences(
 			}
 		}
 	}
-	if desiredKO.Spec.S3AccessPointConfiguration != nil {
-		if desiredKO.Spec.S3AccessPointConfiguration.VPCConfiguration != nil {
-			if desiredKO.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCRef != nil {
-				if latestKO.Spec.S3AccessPointConfiguration == nil {
-					latestKO.Spec.S3AccessPointConfiguration = &svcapitypes.CreateAndAttachS3AccessPointS3Configuration{}
-				}
-				if latestKO.Spec.S3AccessPointConfiguration.VPCConfiguration == nil {
-					latestKO.Spec.S3AccessPointConfiguration.VPCConfiguration = &svcapitypes.S3AccessPointVPCConfiguration{}
-				}
-				if latestKO.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCRef == nil {
-					latestKO.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCRef = desiredKO.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCRef
-				}
-			}
-		}
-	}
 
 	return &resource{latestKO}
 }
@@ -160,12 +133,6 @@ func (rm *resourceManager) ResolveReferences(
 		resourceHasReferences = resourceHasReferences || fieldHasReferences
 	}
 
-	if fieldHasReferences, err := rm.resolveReferenceForS3AccessPointConfiguration_VPCConfiguration_VPCID(ctx, apiReader, ko); err != nil {
-		return &resource{ko}, (resourceHasReferences || fieldHasReferences), err
-	} else {
-		resourceHasReferences = resourceHasReferences || fieldHasReferences
-	}
-
 	return &resource{ko}, resourceHasReferences, err
 }
 
@@ -182,14 +149,6 @@ func validateReferenceFields(ko *svcapitypes.S3AccessPointAttachment) error {
 	if ko.Spec.OpenZFSConfiguration != nil {
 		if ko.Spec.OpenZFSConfiguration.VolumeRef != nil && ko.Spec.OpenZFSConfiguration.VolumeID != nil {
 			return ackerr.ResourceReferenceAndIDNotSupportedFor("OpenZFSConfiguration.VolumeID", "OpenZFSConfiguration.VolumeRef")
-		}
-	}
-
-	if ko.Spec.S3AccessPointConfiguration != nil {
-		if ko.Spec.S3AccessPointConfiguration.VPCConfiguration != nil {
-			if ko.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCRef != nil && ko.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCID != nil {
-				return ackerr.ResourceReferenceAndIDNotSupportedFor("S3AccessPointConfiguration.VPCConfiguration.VPCID", "S3AccessPointConfiguration.VPCConfiguration.VPCRef")
-			}
 		}
 	}
 	return nil
@@ -319,96 +278,4 @@ func (rm *resourceManager) resolveReferenceForOpenZFSConfiguration_VolumeID(
 	}
 
 	return hasReferences, nil
-}
-
-// resolveReferenceForS3AccessPointConfiguration_VPCConfiguration_VPCID reads the resource referenced
-// from S3AccessPointConfiguration.VPCConfiguration.VPCRef field and sets the S3AccessPointConfiguration.VPCConfiguration.VPCID
-// from referenced resource. Returns a boolean indicating whether a reference
-// contains references, or an error
-func (rm *resourceManager) resolveReferenceForS3AccessPointConfiguration_VPCConfiguration_VPCID(
-	ctx context.Context,
-	apiReader client.Reader,
-	ko *svcapitypes.S3AccessPointAttachment,
-) (hasReferences bool, err error) {
-	if ko.Spec.S3AccessPointConfiguration != nil {
-		if ko.Spec.S3AccessPointConfiguration.VPCConfiguration != nil {
-			if ko.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCRef != nil && ko.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCRef.From != nil {
-				hasReferences = true
-				arr := ko.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCRef.From
-				if arr.Name == nil || *arr.Name == "" {
-					return hasReferences, fmt.Errorf("provided resource reference is nil or empty: S3AccessPointConfiguration.VPCConfiguration.VPCRef")
-				}
-				namespace, _, err := ackrt.ValidateCrossNamespaceReference(
-					rm.cfg.EnableCrossNamespace,
-					ko.ObjectMeta.GetNamespace(),
-					arr.Namespace,
-					*arr.Name,
-				)
-				if err != nil {
-					return hasReferences, err
-				}
-				obj := &ec2apitypes.VPC{}
-				if err := getReferencedResourceState_VPC(ctx, apiReader, obj, *arr.Name, namespace); err != nil {
-					return hasReferences, err
-				}
-				ko.Spec.S3AccessPointConfiguration.VPCConfiguration.VPCID = (*string)(obj.Status.VPCID)
-			}
-		}
-	}
-
-	return hasReferences, nil
-}
-
-// getReferencedResourceState_VPC looks up whether a referenced resource
-// exists and is in a ACK.ResourceSynced=True state. If the referenced resource does exist and is
-// in a Synced state, returns nil, otherwise returns `ackerr.ResourceReferenceTerminalFor` or
-// `ResourceReferenceNotSyncedFor` depending on if the resource is in a Terminal state.
-func getReferencedResourceState_VPC(
-	ctx context.Context,
-	apiReader client.Reader,
-	obj *ec2apitypes.VPC,
-	name string, // the Kubernetes name of the referenced resource
-	namespace string, // the Kubernetes namespace of the referenced resource
-) error {
-	namespacedName := types.NamespacedName{
-		Namespace: namespace,
-		Name:      name,
-	}
-	err := apiReader.Get(ctx, namespacedName, obj)
-	if err != nil {
-		return err
-	}
-	var refResourceTerminal bool
-	for _, cond := range obj.Status.Conditions {
-		if cond.Type == ackv1alpha1.ConditionTypeTerminal &&
-			cond.Status == corev1.ConditionTrue {
-			return ackerr.ResourceReferenceTerminalFor(
-				"VPC",
-				namespace, name)
-		}
-	}
-	if refResourceTerminal {
-		return ackerr.ResourceReferenceTerminalFor(
-			"VPC",
-			namespace, name)
-	}
-	var refResourceSynced bool
-	for _, cond := range obj.Status.Conditions {
-		if cond.Type == ackv1alpha1.ConditionTypeResourceSynced &&
-			cond.Status == corev1.ConditionTrue {
-			refResourceSynced = true
-		}
-	}
-	if !refResourceSynced {
-		return ackerr.ResourceReferenceNotSyncedFor(
-			"VPC",
-			namespace, name)
-	}
-	if obj.Status.VPCID == nil {
-		return ackerr.ResourceReferenceMissingTargetFieldFor(
-			"VPC",
-			namespace, name,
-			"Status.VPCID")
-	}
-	return nil
 }

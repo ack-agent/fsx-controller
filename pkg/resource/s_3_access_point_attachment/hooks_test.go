@@ -66,18 +66,33 @@ func TestTerminalIfFailed(t *testing.T) {
 }
 
 func TestSetDeletingLifecycle(t *testing.T) {
-	r := &resource{ko: &svcapitypes.S3AccessPointAttachment{}}
-	setDeletingLifecycle(r, &svcsdk.DetachAndDeleteS3AccessPointOutput{
-		Lifecycle: svcsdktypes.S3AccessPointAttachmentLifecycleDeleting,
-	})
-	if *r.ko.Status.Lifecycle != "DELETING" {
-		t.Fatalf("Lifecycle = %s", *r.ko.Status.Lifecycle)
+	cases := []struct {
+		name string
+		resp *svcsdk.DetachAndDeleteS3AccessPointOutput
+		want string
+	}{
+		{
+			name: "lifecycle from response",
+			resp: &svcsdk.DetachAndDeleteS3AccessPointOutput{
+				Lifecycle: svcsdktypes.S3AccessPointAttachmentLifecycleFailed,
+			},
+			want: "FAILED",
+		},
+		{name: "nil response falls back to DELETING", resp: nil, want: "DELETING"},
+		{
+			name: "empty lifecycle falls back to DELETING",
+			resp: &svcsdk.DetachAndDeleteS3AccessPointOutput{},
+			want: "DELETING",
+		},
 	}
-	for _, resp := range []*svcsdk.DetachAndDeleteS3AccessPointOutput{nil, {}} {
-		r = &resource{ko: &svcapitypes.S3AccessPointAttachment{}}
-		setDeletingLifecycle(r, resp)
-		if *r.ko.Status.Lifecycle != "DELETING" {
-			t.Fatalf("Lifecycle (resp %v) = %s", resp, *r.ko.Status.Lifecycle)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &resource{ko: &svcapitypes.S3AccessPointAttachment{}}
+			r.ko.Status.Lifecycle = aws.String("AVAILABLE")
+			setDeletingLifecycle(r, tc.resp)
+			if r.ko.Status.Lifecycle == nil || *r.ko.Status.Lifecycle != tc.want {
+				t.Fatalf("Lifecycle = %v, want %s", aws.ToString(r.ko.Status.Lifecycle), tc.want)
+			}
+		})
 	}
 }

@@ -1491,8 +1491,6 @@ type S3AccessPointVPCConfiguration struct {
 	// and subnets (https://docs.aws.amazon.com/AmazonVPC/latest/UserGuide/VPC_Subnets.html)
 	// in the Amazon VPC User Guide.
 	VPCID *string `json:"vpcID,omitempty"`
-	// Reference field for VPCID
-	VPCRef *ackv1alpha1.AWSResourceReferenceWrapper `json:"vpcRef,omitempty"`
 }
 
 // The configuration for an Amazon S3 data repository linked to an Amazon FSx

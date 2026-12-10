@@ -600,11 +600,10 @@ resources:
         set:
           - method: Create
             ignore: true
-      S3AccessPointConfiguration.VpcConfiguration.VpcId:
-        references:
-          resource: VPC
-          service_name: ec2
-          path: Status.VPCID
+      # No VpcId reference: S3AccessPointVPCConfiguration is shared with the
+      # read-only Status.S3AccessPoint.VpcConfiguration, so code-gen would also
+      # add vpcRef to Status. Set vpcID directly. Adding the reference needs a
+      # code-generator fix for shapes shared between Spec and Status.
       # Alias, ResourceARN and VpcConfiguration of the S3 access point, filled
       # on every read (not from the Create response; see the rename above).
       S3AccessPoint:

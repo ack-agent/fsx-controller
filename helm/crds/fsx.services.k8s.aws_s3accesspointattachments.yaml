@@ -187,20 +187,6 @@ spec:
                           and subnets (https://docs.aws.amazon.com/AmazonVPC/latest/UserGuide/VPC_Subnets.html)
                           in the Amazon VPC User Guide.
                         type: string
-                      vpcRef:
-                        description: Reference field for VPCID
-                        properties:
-                          from:
-                            description: |-
-                              AWSResourceReference provides all the values necessary to reference another
-                              k8s resource for finding the identifier(Id/ARN/Name)
-                            properties:
-                              name:
-                                type: string
-                              namespace:
-                                type: string
-                            type: object
-                        type: object
                     type: object
                 type: object
                 x-kubernetes-validations:
@@ -341,20 +327,6 @@ spec:
                           and subnets (https://docs.aws.amazon.com/AmazonVPC/latest/UserGuide/VPC_Subnets.html)
                           in the Amazon VPC User Guide.
                         type: string
-                      vpcRef:
-                        description: Reference field for VPCID
-                        properties:
-                          from:
-                            description: |-
-                              AWSResourceReference provides all the values necessary to reference another
-                              k8s resource for finding the identifier(Id/ARN/Name)
-                            properties:
-                              name:
-                                type: string
-                              namespace:
-                                type: string
-                            type: object
-                        type: object
                     type: object
                 type: object
             type: object
