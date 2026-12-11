@@ -42,7 +42,7 @@ type S3AccessPointAttachmentSpec struct {
 	// access points restricted to a virtual private cloud (https://docs.aws.amazon.com/fsx/latest/OpenZFSGuide/access-points-vpc.html).
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="Value is immutable once set"
 	S3AccessPointConfiguration *CreateAndAttachS3AccessPointS3Configuration `json:"s3AccessPointConfiguration,omitempty"`
-	// The type of S3 access point you want to create. Only OpenZFS is supported.
+	// The type of S3 access point you want to create: OPENZFS or ONTAP.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="Value is immutable once set"
 	// +kubebuilder:validation:Required
 	Type *string `json:"type,omitempty"`

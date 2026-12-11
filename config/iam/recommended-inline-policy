@@ -1,0 +1,16 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "FSxS3AccessPointAttachmentPermissions",
+            "Effect": "Allow",
+            "Action": [
+                "s3:CreateAccessPoint",
+                "s3:GetAccessPoint",
+                "s3:PutAccessPointPolicy",
+                "s3:DeleteAccessPoint"
+            ],
+            "Resource": "*"
+        }
+    ]
+}

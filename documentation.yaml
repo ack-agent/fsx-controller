@@ -1,0 +1,6 @@
+resources:
+  S3AccessPointAttachment:
+    fields:
+      Type:
+        override: |
+          The type of S3 access point you want to create: OPENZFS or ONTAP.

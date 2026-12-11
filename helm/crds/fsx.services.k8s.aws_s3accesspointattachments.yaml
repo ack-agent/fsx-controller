@@ -193,8 +193,8 @@ spec:
                 - message: Value is immutable once set
                   rule: self == oldSelf
               type:
-                description: The type of S3 access point you want to create. Only
-                  OpenZFS is supported.
+                description: 'The type of S3 access point you want to create: OPENZFS
+                  or ONTAP.'
                 type: string
                 x-kubernetes-validations:
                 - message: Value is immutable once set
